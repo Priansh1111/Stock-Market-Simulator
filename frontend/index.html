@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Market Simulator</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2314213a'/><path d='M6 22l7-8 5 4 8-10' fill='none' stroke='%233ecf8e' stroke-width='3'/></svg>">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-view="loading">
+<svg hidden>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 17l6-7 4 4 8-9M3 21h18"/></symbol>
+  <symbol id="i-case" viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V4h6v4M3 13h18"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.7l6.2-.9z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+  <symbol id="i-medal" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21l5-3 5 3-1.5-7"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="#/">Stock Market <span>Simulator</span></a>
+  <nav aria-label="Main">
+    <a href="#/" data-nav="markets"><svg><use href="#i-chart"/></svg>Markets</a>
+    <a href="#/portfolio" data-nav="portfolio"><svg><use href="#i-case"/></svg>Portfolio</a>
+    <a href="#/orders" data-nav="orders"><svg><use href="#i-list"/></svg>Orders</a>
+    <a href="#/learn" data-nav="learn"><svg><use href="#i-book"/></svg>Learn</a>
+  </nav>
+  <a class="level" id="level" href="#/learn" hidden></a>
+  <div class="cash"><small>Available cash</small><b id="cash">–</b></div>
+  <a class="icon" id="account-link" href="#/account" data-nav="account" aria-label="Your account"><svg><use href="#i-user"/></svg></a>
+  <button class="icon" id="theme" aria-label="Switch between light and dark"><svg><use href="#i-theme"/></svg></button>
+</header>
+
+<div class="strip">
+  <div id="indices"></div>
+  <p id="status">Connecting…</p>
+</div>
+
+<main id="main" tabindex="-1">
+  <section class="view" id="view-markets" aria-label="Markets">
+    <aside class="card list" aria-label="Stocks">
+      <h2 class="sr">Stocks</h2>
+      <label class="sr" for="search">Search stocks</label>
+      <input id="search" type="search" placeholder="Search name or sector" autocomplete="off">
+      <div class="seg" id="filters" role="group" aria-label="Show">
+        <button data-v="all">All</button><button data-v="starred">Watchlist</button><button data-v="up">Gainers</button><button data-v="down">Losers</button>
+      </div>
+      <ul id="stocks"></ul>
+      <p class="empty" id="stocks-empty" hidden></p>
+    </aside>
+
+    <article class="card detail">
+      <a class="back" href="#/">‹ All stocks</a>
+      <div class="quote">
+        <div><h1 id="q-name">–</h1><p class="muted" id="q-meta"></p></div>
+        <div class="price"><b id="q-price">–</b><span id="q-change"></span></div>
+      </div>
+      <div class="tools">
+        <div class="seg" id="ranges" role="group" aria-label="Time range">
+          <button data-v="1D">1D</button><button data-v="1W">1W</button><button data-v="1M">1M</button><button data-v="6M">6M</button><button data-v="1Y">1Y</button>
+        </div>
+        <div class="seg" id="kinds" role="group" aria-label="Chart type">
+          <button data-v="candles">Candles</button><button data-v="line">Line</button><button data-v="table">Table</button>
+        </div>
+      </div>
+      <p class="readout" id="readout"></p>
+      <div id="plot"><canvas id="chart" tabindex="0" role="img"></canvas><p class="empty" id="chart-empty">Loading prices…</p></div>
+      <div id="chart-table" tabindex="0" role="region" aria-label="Price table" hidden></div>
+      <dl class="stats" id="q-stats"></dl>
+      <details><summary>How to read this chart</summary>
+        <p>Each candle covers one slice of time. The thick body runs from the opening price to the closing price, and the thin line shows the highest and lowest prices reached. <b>Hollow green</b> means the price rose, <b>solid red</b> means it fell. The bars underneath show volume: how many shares changed hands.</p>
+      </details>
+    </article>
+
+    <aside class="card ticket" id="ticket">
+      <h2 id="t-title">Place an order</h2>
+      <form id="order" novalidate>
+        <div class="seg side" role="group" aria-label="Side">
+          <button type="button" data-v="BUY">Buy</button><button type="button" data-v="SELL">Sell</button>
+        </div>
+        <div class="field">
+          <div class="row"><label for="qty">Quantity</label><button type="button" class="link" id="max">Max</button></div>
+          <input id="qty" type="number" inputmode="numeric" min="1" step="1" value="1" required>
+          <small id="t-held"></small>
+        </div>
+        <div class="field">
+          <span id="type-label">Order type</span>
+          <div class="seg" id="types" role="group" aria-labelledby="type-label">
+            <button type="button" data-v="MARKET">Market</button><button type="button" data-v="LIMIT">Limit</button>
+          </div>
+          <small id="t-hint"></small>
+        </div>
+        <div class="field" id="limit-field" hidden>
+          <label for="limit">Limit price (₹)</label>
+          <input id="limit" type="number" inputmode="decimal" min="0.05" step="0.05">
+        </div>
+        <dl class="sum" id="sum"></dl>
+        <p class="error" id="t-error" role="alert"></p>
+        <button class="submit" id="submit">Buy</button>
+        <p class="muted" id="t-closed" hidden>The market is closed. Your order will wait for the next open, when the price may be different.</p>
+      </form>
+      <p class="muted" id="t-index" hidden>This is an index: a number that tracks a group of stocks. You can't buy it directly, so pick a stock to trade.</p>
+      <a class="next" id="next" href="#/learn" hidden></a>
+    </aside>
+  </section>
+
+  <section class="view" id="view-portfolio" aria-labelledby="p-h">
+    <div class="head"><h1 id="p-h">Portfolio</h1><button class="outline" id="restart">Start over</button></div>
+    <div class="card" id="p-summary"></div>
+    <div class="card"><h2>Holdings</h2><div id="holdings"></div></div>
+  </section>
+
+  <section class="view" id="view-orders" aria-labelledby="o-h">
+    <div class="head"><h1 id="o-h">Orders</h1></div>
+    <div class="card" id="orders"></div>
+  </section>
+
+  <section class="view" id="view-learn" aria-labelledby="l-h">
+    <div class="head"><h1 id="l-h">Learn</h1></div>
+    <div class="learn-top">
+      <div class="card" id="l-level"></div>
+      <div class="card" id="l-streak"></div>
+      <form class="card" id="daily"></form>
+    </div>
+    <div class="learn-main">
+      <div class="card"><h2>Lessons</h2><div id="lessons"></div></div>
+      <div class="card"><h2>Missions</h2><div id="missions"></div></div>
+    </div>
+    <div class="card"><h2>Badges</h2><div id="badges"></div></div>
+  </section>
+
+  <section class="view" id="view-lesson" aria-labelledby="lesson-h">
+    <a class="back-link" href="#/learn">‹ All lessons</a>
+    <article class="card reading" id="lesson"></article>
+  </section>
+
+  <section class="view" id="view-loading"><p class="empty" id="boot">Loading…</p></section>
+
+  <section class="view" id="view-auth" aria-labelledby="a-h">
+    <div class="card">
+      <h1 id="a-h">Log in</h1>
+      <p class="muted" id="a-text"></p>
+      <form id="auth" novalidate>
+        <div class="field" id="a-name-field"><label for="a-name">Your name</label><input id="a-name" autocomplete="name" maxlength="50"></div>
+        <div class="field"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="username" maxlength="254"></div>
+        <div class="field">
+          <div class="row"><label for="a-password">Password</label><button type="button" class="link" data-show="a-password">Show</button></div>
+          <input id="a-password" type="password" maxlength="128">
+          <small id="a-hint">At least 10 characters. A few unrelated words work well.</small>
+        </div>
+        <p class="error" id="a-error" role="alert"></p>
+        <button class="submit" id="a-submit"></button>
+      </form>
+      <p><span id="a-switch-text"></span> <button type="button" class="link" id="a-switch"></button></p>
+    </div>
+  </section>
+
+  <section class="view" id="view-account" aria-labelledby="ac-h">
+    <div class="card">
+      <h1 id="ac-h">Your account</h1>
+      <dl class="sum"><div><dt>Name</dt><dd id="ac-name"></dd></div><div><dt>Email</dt><dd id="ac-email"></dd></div></dl>
+      <div class="actions"><button class="outline" id="logout-all">Log out on all devices</button><button class="submit" id="logout">Log out</button></div>
+    </div>
+    <form class="card" id="password-form" novalidate>
+      <h2>Change password</h2>
+      <input class="sr" id="ac-user" type="text" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+      <div class="field"><div class="row"><label for="p-current">Current password</label><button type="button" class="link" data-show="p-current">Show</button></div>
+        <input id="p-current" type="password" autocomplete="current-password" maxlength="128"></div>
+      <div class="field"><div class="row"><label for="p-new">New password</label><button type="button" class="link" data-show="p-new">Show</button></div>
+        <input id="p-new" type="password" autocomplete="new-password" maxlength="128"><small>At least 10 characters. Your other devices will be logged out.</small></div>
+      <p class="error" id="p-error" role="alert"></p>
+      <button class="submit" id="p-submit">Change password</button>
+    </form>
+  </section>
+</main>
+
+<footer>Virtual money only. Prices are real but <b>35 days old</b>, and moves within each 2-minute candle are estimated. For learning, not investment advice. Price data: Yahoo Finance.</footer>
+
+<dialog id="start" aria-labelledby="s-h">
+  <form id="start-form" novalidate>
+    <h2 id="s-h"></h2>
+    <p id="s-text"></p>
+    <div class="presets">
+      <button type="button" data-cash="10000">₹10,000</button><button type="button" data-cash="100000">₹1 lakh</button><button type="button" data-cash="1000000">₹10 lakh</button>
+    </div>
+    <label for="s-cash">Starting amount (₹)</label>
+    <input id="s-cash" type="number" inputmode="decimal" min="1" step="0.01" value="100000">
+    <p class="error" id="s-error" role="alert"></p>
+    <div class="actions"><button type="button" class="outline" id="s-cancel">Cancel</button><button class="submit" id="s-ok"></button></div>
+  </form>
+</dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

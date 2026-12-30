@@ -1,0 +1,326 @@
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import (APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket,
+                     WebSocketDisconnect)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, model_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import feed
+from .auth import Auth, AuthError
+from .broker import Broker, BrokerError
+from .config import (DB_PATH, FRONTEND_DIR, HOSTS, HTTPS, INSTRUMENTS, IST, LAG_DAYS, REFRESH_SECONDS,
+                     SESSION_DAYS, SHOW_DOCS)
+from .db import make_sessions
+from .market import Market
+from .progress import Progress
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("simulator")
+
+COOKIE = "session"
+MAX_BODY = 64 * 1024
+HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+                               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+if HTTPS:
+    HEADERS["Strict-Transport-Security"] = "max-age=31536000"
+
+Money = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=2)]
+
+
+class Frontend(StaticFiles):
+    """Makes browsers check for a newer version instead of showing an old page."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+class ResetIn(BaseModel):
+    starting_cash: Money
+
+
+class OrderIn(BaseModel):
+    symbol: str
+    side: Literal["BUY", "SELL"]
+    type: Literal["MARKET", "LIMIT"] = "MARKET"
+    quantity: int = Field(gt=0, le=10_000_000)
+    limit_price: Money | None = None
+
+    @model_validator(mode="after")
+    def check_limit(self):
+        if (self.type == "LIMIT") != (self.limit_price is not None):
+            raise ValueError("limit_price is required for LIMIT orders and not allowed for MARKET")
+        return self
+
+
+class QuizIn(BaseModel):
+    answers: list[int] = Field(max_length=20)
+
+
+class DailyIn(BaseModel):
+    choice: int
+
+
+class RegisterIn(BaseModel):
+    name: str = Field(max_length=200)
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=1000)
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=1000)
+
+
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=1000)
+    new: str = Field(max_length=1000)
+
+
+class LogoutIn(BaseModel):
+    everywhere: bool = False
+
+
+def same_origin(headers) -> bool:
+    """Browsers always say which site sent a write or opened a socket."""
+    origin = headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == headers.get("host")
+
+
+def create_app(sessions=None, market: Market | None = None, background: bool = True,
+               auth: Auth | None = None) -> FastAPI:
+    sessions = sessions or make_sessions(f"sqlite:///{DB_PATH.as_posix()}")
+    market = market or Market()
+    broker = Broker(sessions, market)
+    progress = Progress(broker)
+    auth = auth or Auth(sessions)
+
+    def logged_in(request: Request) -> tuple[dict, str]:
+        found = auth.identify(request.cookies.get(COOKIE))
+        if not found:
+            raise HTTPException(401, "Please log in")
+        return found
+
+    Login = Annotated[tuple[dict, str], Depends(logged_in)]
+
+    def user_id(login: Login) -> int:
+        return login[0]["id"]
+
+    User = Annotated[int, Depends(user_id)]
+    # Everything on this router needs a login, whether or not it asks for the user.
+    private = APIRouter(prefix="/api", dependencies=[Depends(logged_in)])
+
+    async def refresh_loop():
+        while True:
+            wait = REFRESH_SECONDS
+            try:
+                await asyncio.to_thread(feed.refresh, sessions)
+                market.load(await asyncio.to_thread(feed.load_series, sessions))
+            except Exception:
+                log.exception("price refresh failed, retrying in 5 minutes")
+                wait = 300
+            await asyncio.sleep(wait)
+
+    async def match_loop():
+        while True:
+            try:
+                await asyncio.to_thread(broker.match_open_orders)
+            except Exception:
+                log.exception("order matching failed")
+            await asyncio.sleep(1)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        tasks = []
+        if background:
+            market.load(await asyncio.to_thread(feed.load_series, sessions))
+            tasks = [asyncio.create_task(refresh_loop()), asyncio.create_task(match_loop())]
+        yield
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    app = FastAPI(title="Stock Market Simulator", version="0.1.0", lifespan=lifespan,
+                  openapi_url="/openapi.json" if SHOW_DOCS else None)
+
+    @app.exception_handler(BrokerError)
+    async def broker_error(_: Request, e: BrokerError):
+        return JSONResponse({"detail": str(e)}, status_code=e.status)
+
+    @app.exception_handler(AuthError)
+    async def auth_error(_: Request, e: AuthError):
+        headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
+        return JSONResponse({"detail": str(e)}, status_code=e.status, headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, e: RequestValidationError):
+        # The default reply repeats what was sent, which could be a password.
+        return JSONResponse({"detail": [{"loc": x["loc"], "msg": x["msg"]} for x in e.errors()]},
+                            status_code=422)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        response = None
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            size = request.headers.get("content-length", "0")
+            if not same_origin(request.headers):
+                response = JSONResponse({"detail": "Request came from another site"}, 403)
+            elif "transfer-encoding" in request.headers or not size.isdigit() or int(size) > MAX_BODY:
+                response = JSONResponse({"detail": "Request is too large"}, 413)
+        response = response or await call_next(request)
+        docs = SHOW_DOCS and request.url.path == "/docs"  # that page loads scripts from a CDN
+        response.headers.update({k: v for k, v in HEADERS.items()
+                                 if not (docs and k == "Content-Security-Policy")})
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
+
+    def ip(request: Request) -> str:
+        return request.client.host if request.client else "unknown"
+
+    def give_cookie(response: Response, token: str) -> None:
+        response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
+                            samesite="strict", secure=HTTPS)
+
+    @app.post("/api/auth/register", status_code=201)
+    def register(body: RegisterIn, request: Request, response: Response):
+        user, token = auth.register(body.name, body.email, body.password, ip(request))
+        give_cookie(response, token)
+        return user
+
+    @app.post("/api/auth/login")
+    def login(body: LoginIn, request: Request, response: Response):
+        user, token = auth.login(body.email, body.password, ip(request))
+        give_cookie(response, token)
+        return user
+
+    @private.get("/auth/me")
+    def me(login: Login):
+        return login[0]
+
+    @private.post("/auth/logout")
+    def logout(body: LogoutIn, login: Login, response: Response):
+        auth.logout(login[0]["id"], login[1], body.everywhere)
+        response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=HTTPS)
+        return {"ok": True}
+
+    @private.post("/auth/password")
+    def change_password(body: PasswordIn, login: Login):
+        auth.change_password(login[0]["id"], login[1], body.current, body.new)
+        return {"ok": True}
+
+    def known(symbol: str) -> str:
+        if symbol.upper() not in INSTRUMENTS:
+            raise HTTPException(404, f"Unknown symbol {symbol}")
+        return symbol.upper()
+
+    def status() -> dict:
+        return {"open": market.is_open(), "ready": any(s.its for s in market.series.values()),
+                "replay_ts": market.clock(),
+                "replay_time": datetime.fromtimestamp(market.clock(), IST).isoformat(),
+                "lag_days": LAG_DAYS}
+
+    @private.get("/market/status")
+    def market_status():
+        return status()
+
+    @private.get("/stocks")
+    def stocks():
+        return market.quotes()
+
+    @private.get("/stocks/{symbol}")
+    def stock(symbol: str):
+        quote = market.quote(known(symbol))
+        if not quote:
+            raise HTTPException(503, "Prices are still loading")
+        return quote
+
+    @private.get("/stocks/{symbol}/candles")
+    def candles(symbol: str, interval: Literal["2m", "1d"] = "2m",
+                limit: int = Query(200, ge=1, le=5000)):
+        return market.candles(known(symbol), interval, limit)
+
+    @private.get("/portfolio")
+    def portfolio(user: User):
+        return broker.portfolio(user)
+
+    @private.post("/portfolio/reset")
+    def reset(body: ResetIn, user: User):
+        return broker.reset(user, int(body.starting_cash * 100))
+
+    @private.get("/orders")
+    def orders(user: User):
+        return broker.orders(user)
+
+    @private.get("/orders/preview")
+    def preview(symbol: str, side: Literal["BUY", "SELL"],
+                quantity: Annotated[int, Query(gt=0, le=10_000_000)],
+                limit_price: Annotated[Money | None, Query()] = None):
+        limit = int(limit_price * 100) if limit_price is not None else None
+        return broker.preview(known(symbol), side, quantity, limit)
+
+    @private.post("/orders", status_code=201)
+    def place(body: OrderIn, user: User):
+        limit = int(body.limit_price * 100) if body.limit_price is not None else None
+        return broker.place(user, body.symbol.upper(), body.side, body.type, body.quantity, limit)
+
+    @private.delete("/orders/{order_id}")
+    def cancel(order_id: int, user: User):
+        return broker.cancel(user, order_id)
+
+    @private.get("/progress")
+    def get_progress(user: User):
+        return progress.summary(user)
+
+    @private.get("/lessons/{lesson_id}")
+    def lesson(lesson_id: str):
+        return progress.lesson(lesson_id)
+
+    @private.post("/lessons/{lesson_id}/quiz")
+    def quiz(lesson_id: str, body: QuizIn, user: User):
+        return progress.grade(user, lesson_id, body.answers)
+
+    @private.post("/daily")
+    def daily(body: DailyIn, user: User):
+        return progress.answer_daily(user, body.choice)
+
+    @app.websocket("/ws/quotes")
+    async def stream(ws: WebSocket):
+        if not same_origin(ws.headers):
+            return await ws.close(1008)
+        await ws.accept()
+        checked = 0.0
+        try:
+            while True:
+                if time.monotonic() - checked > 15 or not checked:
+                    if not await asyncio.to_thread(auth.identify, ws.cookies.get(COOKIE)):
+                        return await ws.close(4401)
+                    checked = time.monotonic()
+                await ws.send_json({"status": status(), "quotes": market.quotes()})
+                await asyncio.sleep(1 if market.is_open() else 10)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+
+    app.include_router(private)
+    # Last, so it only gets paths the API didn't claim.
+    app.mount("/", Frontend(directory=FRONTEND_DIR, html=True), name="frontend")
+    return app

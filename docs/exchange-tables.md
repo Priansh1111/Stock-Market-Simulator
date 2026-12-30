@@ -1,7 +1,17 @@
 # Exchange tables (Layer 1 design)
 
-Status: **for review**. The tables are written in `backend/app/exchange/tables.py` and tested, but the
-app doesn't use them yet. They start with `ex_` so they sit beside the Practice mode tables.
+Status: **agreed**. The tables (`backend/app/exchange/tables.py`) and the order book
+(`backend/app/exchange/book.py`) are written and tested, but not connected to each other or to the app yet.
+The tables start with `ex_` so they sit beside the Practice mode tables.
+
+## Decisions
+
+- **First stock:** one made-up company, Demo Industries, starting at Rs 100.
+- **Opening hours:** always open.
+- **Shares:** bots start with all of them. Users start with cash only.
+- **Charges:** users pay the same charges as in Practice mode. Bots pay none.
+
+## Tables
 
 ```mermaid
 erDiagram
@@ -43,6 +53,11 @@ erDiagram
 3. No short selling and no borrowing.
 4. If your new order would trade with your own waiting order, the rest of the new order is cancelled.
 5. An order, its trades, and the cash and share changes are saved together or not at all.
+
+## The order book
+
+`OrderBook` holds the waiting orders of one stock and applies rules 1 and 4. It takes limit orders only so
+far. It doesn't check cash or shares: the code that saves orders must do that before placing one.
 
 ## Later
 

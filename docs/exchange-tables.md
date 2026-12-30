@@ -1,7 +1,7 @@
 # Exchange tables (Layer 1 design)
 
-Status: **built, not in the app yet**. The tables are in `backend/app/exchange/tables.py`, the order book in
-`book.py`, and `engine.py` connects the two. Nothing in the running app uses them so far.
+Status: **in the app**, on the Exchange tab. The tables are in `backend/app/exchange/tables.py`, the order book
+in `book.py`, `engine.py` connects the two, `bots.py` has the trading bot and `views.py` what the page shows.
 The tables start with `ex_` so they sit beside the Practice mode tables.
 
 ## Decisions
@@ -10,6 +10,7 @@ The tables start with `ex_` so they sit beside the Practice mode tables.
 - **Opening hours:** always open.
 - **Shares:** bots start with all of them. Users start with cash only.
 - **Charges:** users pay the same charges as in Practice mode. Bots pay none.
+- **Starting cash:** Rs 1,00,000 for every user, separate from the Practice portfolio, and it can't be reset.
 
 ## Tables
 
@@ -68,6 +69,19 @@ If saving fails, the database undoes everything and the books are rebuilt from i
 - **Charges are worked out on an order's total so far**, not per trade. Otherwise the rounding of many small
   trades could cost more than was held for the order. `value` and `fees` on `ex_orders` keep those totals.
 - **Only one copy of the app may run the exchange**, because each copy would have its own books in memory.
+
+## The trading bot
+
+A market maker with 10 lakh shares and Rs 10 crore. It keeps five offers to buy and five to sell around a
+middle price, 10 paise apart, and checks them once a second. The middle price starts at Rs 100 and moves one
+tick (5 paise) for every 500 shares people buy from it or sell to it. It has no special access: its orders go
+through the exchange like anyone else's. Its settings are in the `ex_bots` row, copied from `MAKER` in
+`bots.py` when the exchange is first opened.
+
+## The live feed
+
+`/ws/exchange` sends the order book, latest trades and the user's own account whenever something changes, at
+most about twice a second. Who placed an order is never sent to other users.
 
 ## Later
 

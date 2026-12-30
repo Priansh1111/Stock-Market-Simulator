@@ -11,6 +11,7 @@
 <body data-view="loading">
 <svg hidden>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 17l6-7 4 4 8-9M3 21h18"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></symbol>
   <symbol id="i-case" viewBox="0 0 24 24"><path d="M3 8h18v12H3zM9 8V4h6v4M3 13h18"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.3L12 17.4l-5.6 3 1.1-6.3L3 9.7l6.2-.9z"/></symbol>
@@ -27,6 +28,7 @@
   <a class="brand" href="#/">Stock Market <span>Simulator</span></a>
   <nav aria-label="Main">
     <a href="#/" data-nav="markets"><svg><use href="#i-chart"/></svg>Markets</a>
+    <a href="#/exchange" data-nav="exchange"><svg><use href="#i-swap"/></svg>Exchange</a>
     <a href="#/portfolio" data-nav="portfolio"><svg><use href="#i-case"/></svg>Portfolio</a>
     <a href="#/orders" data-nav="orders"><svg><use href="#i-list"/></svg>Orders</a>
     <a href="#/learn" data-nav="learn"><svg><use href="#i-book"/></svg>Learn</a>
@@ -110,6 +112,61 @@
     </aside>
   </section>
 
+  <section class="view" id="view-exchange" aria-labelledby="x-name">
+    <div class="x-side">
+      <div class="card"><h2>Order book</h2><div id="x-book"></div><small>The best offers waiting right now. The bot's offers are included.</small></div>
+    </div>
+
+    <article class="card detail">
+      <div class="quote">
+        <div><h1 id="x-name">Exchange</h1><p class="muted" id="x-meta">Connecting…</p></div>
+        <div class="price"><b id="x-price">–</b><span id="x-change"></span></div>
+      </div>
+      <p>A made-up company, traded only here. Its price is set by the orders you, other users and a trading bot place.</p>
+      <p class="readout" id="x-readout"></p>
+      <div id="x-plot"><canvas id="x-chart" tabindex="0" role="img" aria-label="Price chart"></canvas><p class="empty" id="x-chart-empty">Loading trades…</p></div>
+      <dl class="stats" id="x-stats"></dl>
+      <div><h2>Latest trades</h2><div class="x-trades" id="x-trades" tabindex="0" role="region" aria-label="Latest trades"></div></div>
+      <details><summary>How the exchange works</summary>
+        <p>Every trade here needs someone on the other side. The <b>order book</b> lists the people waiting to buy and to sell. The best price trades first, and at the same price whoever came first goes first.</p>
+        <p>A <b>market order</b> takes the best offers straight away, so a big one can move the price. A <b>limit order</b> waits in the book until someone agrees to your price.</p>
+        <p>So there is always someone to trade with, a simple bot offers to buy just below the current price and sell just above it. The gap between the two is called the <b>spread</b>. The bot raises its prices as people buy from it and lowers them as people sell.</p>
+        <p>The chart has one candle for each minute with trades, over the past 24 hours. Minutes without trades are left out.</p>
+      </details>
+    </article>
+
+    <aside class="card ticket">
+      <h2 id="x-t-title">Place an order</h2>
+      <form id="x-order" novalidate>
+        <div class="seg side" id="x-side" role="group" aria-label="Side">
+          <button type="button" data-v="BUY">Buy</button><button type="button" data-v="SELL">Sell</button>
+        </div>
+        <div class="field">
+          <div class="row"><label for="x-qty">Quantity</label><button type="button" class="link" id="x-max">Max</button></div>
+          <input id="x-qty" type="number" inputmode="numeric" min="1" step="1" value="1" required>
+          <small id="x-held"></small>
+        </div>
+        <div class="field">
+          <span id="x-type-label">Order type</span>
+          <div class="seg" id="x-types" role="group" aria-labelledby="x-type-label">
+            <button type="button" data-v="MARKET">Market</button><button type="button" data-v="LIMIT">Limit</button>
+          </div>
+          <small id="x-hint"></small>
+        </div>
+        <div class="field" id="x-limit-field" hidden>
+          <label for="x-limit">Limit price (₹)</label>
+          <input id="x-limit" type="number" inputmode="decimal" min="0.05" step="0.05">
+        </div>
+        <dl class="sum" id="x-sum"></dl>
+        <p class="error" id="x-error" role="alert"></p>
+        <button class="submit" id="x-submit">Buy</button>
+      </form>
+    </aside>
+
+    <div class="card" id="x-account"></div>
+    <div class="card x-orders"><h2>Your exchange orders</h2><div id="x-orders"></div></div>
+  </section>
+
   <section class="view" id="view-portfolio" aria-labelledby="p-h">
     <div class="head"><h1 id="p-h">Portfolio</h1><button class="outline" id="restart">Start over</button></div>
     <div class="card" id="p-summary"></div>
@@ -180,7 +237,7 @@
   </section>
 </main>
 
-<footer>Virtual money only. Prices are real but <b>35 days old</b>, and moves within each 2-minute candle are estimated. For learning, not investment advice. Price data: Yahoo Finance.</footer>
+<footer><span id="f-exchange">Virtual money only. Demo Industries isn't a real company, and this money is separate from your practice portfolio.</span><span id="f-practice">Virtual money only. Prices are real but <b>35 days old</b>, and moves within each 2-minute candle are estimated. For learning, not investment advice. Price data: Yahoo Finance.</span></footer>
 
 <dialog id="start" aria-labelledby="s-h">
   <form id="start-form" novalidate>

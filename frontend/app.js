@@ -1,15 +1,6 @@
 import { PriceChart, dayOf, describe, group } from "./chart.js";
-
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const num = (n, d = 2) => n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
-const inr = (n) => (n < 0 ? "−₹" : "₹") + num(Math.abs(n));
-const when = (ts) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric",
-  month: "short", hour: "numeric", minute: "2-digit" }).format(ts * 1000);
-const tone = (n) => (n > 0 ? "up" : n < 0 ? "down" : "");
-const arrow = (n) => (n > 0 ? "▲ " : n < 0 ? "▼ " : "");
-const signed = (n) => (n > 0 ? "+" : "") + inr(n);
-const pct = (n) => `${arrow(n)}${num(Math.abs(n))}%`;
+import { closeExchange, openExchange, redrawExchange } from "./exchange.js";
+import { $, api, arrow, esc, inr, num, pct, segmented, setHTML, signed, toast, tone, when } from "./ui.js";
 
 const store = {
   prefix: "",
@@ -21,47 +12,6 @@ const state = {
   filter: "all", range: "1D", kind: "candles", side: "BUY", type: "MARKET",
   stars: new Set(), bars: [],
 };
-
-async function api(path, options = {}) {
-  if (options.body) options = { ...options, body: JSON.stringify(options.body), headers: { "Content-Type": "application/json" } };
-  let res;
-  try { res = await fetch("/api" + path, options); }
-  catch { throw new Error("Can't reach the simulator. Check that the server is running, then try again."); }
-  const data = await res.json().catch(() => null);
-  if (res.status === 401 && document.body.dataset.user) { // the session ended elsewhere or expired
-    sessionStorage.setItem("ended", "1");
-    location.reload();
-  }
-  if (!res.ok) throw Object.assign(new Error(typeof data?.detail === "string" ? data.detail : "Check the values you entered and try again."), { status: res.status });
-  return data;
-}
-
-function toast(text) {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.textContent = text;
-  $("toasts").append(el);
-  setTimeout(() => el.remove(), 5000);
-}
-
-/** Replace markup only when it changed, keeping keyboard focus on the same control. */
-function setHTML(el, html) {
-  if (el._html === html) return;
-  const key = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  el.innerHTML = el._html = html;
-  if (key) el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
-}
-
-function segmented(id, value, onPick) {
-  const root = typeof id === "string" ? $(id) : id;
-  const paint = (v) => root.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === v));
-  root.addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (b) { paint(b.dataset.v); onPick(b.dataset.v); }
-  });
-  paint(value);
-  return paint;
-}
 
 // --- header and stock list ------------------------------------------------
 function renderStatus() {
@@ -485,7 +435,7 @@ async function openLesson(id) {
 function route(initial) {
   const [, view, symbol] = location.hash.split("/");
   const lesson = view === "learn" && /^[a-z]+$/.test(symbol ?? "") ? symbol : null;
-  const page = lesson ? "lesson" : ["portfolio", "orders", "learn", "account"].includes(view) ? view : "markets";
+  const page = lesson ? "lesson" : ["exchange", "portfolio", "orders", "learn", "account"].includes(view) ? view : "markets";
   state.lesson = lesson;
   document.body.dataset.view = page;
   const stock = view === "stock" && /^[A-Z0-9]+$/.test(symbol ?? "") ? symbol : null;
@@ -499,6 +449,7 @@ function route(initial) {
     showError("");
   }
   if (lesson) openLesson(lesson);
+  page === "exchange" ? openExchange() : closeExchange();
   if (page === "learn") loadProgress();
   if (page === "markets") { renderList(); renderQuote(); renderTicket(); loadChart(true); preview(); }
   if (initial !== true) {
@@ -537,6 +488,7 @@ $("theme").onclick = () => {
   document.documentElement.dataset.theme = next;
   localStorage.setItem("theme", next);
   chart.draw();
+  redrawExchange();
 };
 $("search").oninput = renderList;
 segmented("filters", state.filter, (v) => { state.filter = v; renderList(); });

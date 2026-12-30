@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from sqlalchemy import func, insert, select
 
 from ..broker import charges, rupees
-from .book import BUY, SELL, Order, OrderBook
-from .tables import ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
+from ..config import DEFAULT_CASH_PAISE
+from .book import BUY, SELL, Level, Order, OrderBook
+from .tables import Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
 
 # Far above any real order, and low enough that price x quantity always fits in 64 bits.
 MAX_PRICE = 10**9  # paise, Rs 1 crore
@@ -93,6 +94,7 @@ class Exchange:
         self.clock = clock
         self.lock = threading.RLock()
         self.books: dict[int, OrderBook] = {}
+        self.version = 0  # goes up with every change, so others can tell when to look again
 
     # --- setting up -------------------------------------------------------
     def add_stock(self, symbol: str, name: str) -> int:
@@ -103,7 +105,8 @@ class Exchange:
             return stock.id
 
     def add_trader(self, name: str, cash: int, user_id: int | None = None,
-                   shares: dict[int, tuple[int, int]] | None = None) -> int:
+                   shares: dict[int, tuple[int, int]] | None = None,
+                   strategy: str | None = None, settings: dict | None = None) -> int:
         """Returns the portfolio id. Without a user it is a bot. `shares` maps a stock id to the
         (quantity, price) of newly issued shares; the price only matters for profit and loss."""
         now = self.clock()
@@ -111,6 +114,8 @@ class Exchange:
             trader = Trader(kind="BOT" if user_id is None else "USER", name=name, user_id=user_id, created_at=now)
             db.add(trader)
             db.flush()
+            if strategy:
+                db.add(Bot(trader_id=trader.id, strategy=strategy, settings=settings or {}))
             portfolio = Portfolio(trader_id=trader.id, starting_cash=cash, cash=cash, created_at=now)
             db.add(portfolio)
             db.flush()
@@ -118,6 +123,21 @@ class Exchange:
                 db.add(Position(portfolio_id=portfolio.id, stock_id=stock_id, starting_quantity=quantity,
                                 quantity=quantity, cost=quantity * price))
             return portfolio.id
+
+    def portfolio_of(self, user_id: int, name: str) -> int:
+        """The user's portfolio on the exchange, opened with the same cash for everyone on first use."""
+        with self.lock:
+            with self.sessions() as db:
+                found = db.scalar(select(Portfolio.id).join(Trader).where(Trader.user_id == user_id))
+            return found or self.add_trader(name, DEFAULT_CASH_PAISE, user_id=user_id)
+
+    def depth(self, stock_id: int, side: str, levels: int) -> list[Level]:
+        with self.lock, self.sessions() as db:
+            return self._book(db, db.get(Stock, stock_id)).depth(side, levels)
+
+    def spendable(self, portfolio_id: int, stock_id: int) -> int:
+        with self.lock, self.sessions() as db:
+            return self._holders(db, stock_id, [portfolio_id])[portfolio_id].spendable()
 
     # --- orders -----------------------------------------------------------
     def place(self, portfolio_id: int, stock_id: int, side: str, quantity: int,
@@ -228,6 +248,7 @@ class Exchange:
                 # Without no_autoflush, a query could write half-settled balances.
                 with self.sessions.begin() as db, db.no_autoflush:
                     yield db
+                self.version += 1
             except ExchangeError:
                 raise
             except BaseException:

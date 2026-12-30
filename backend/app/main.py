@@ -21,6 +21,9 @@ from .broker import Broker, BrokerError
 from .config import (DB_PATH, FRONTEND_DIR, HOSTS, HTTPS, INSTRUMENTS, IST, LAG_DAYS, REFRESH_SECONDS,
                      SESSION_DAYS, SHOW_DOCS)
 from .db import make_sessions
+from .exchange.bots import load_makers, open_exchange
+from .exchange.engine import Exchange, ExchangeError
+from .exchange.views import ExchangeView
 from .market import Market
 from .progress import Progress
 
@@ -70,6 +73,13 @@ class OrderIn(BaseModel):
         return self
 
 
+class ExchangeOrderIn(BaseModel):
+    side: Literal["BUY", "SELL"]
+    quantity: int = Field(gt=0, le=10_000_000)
+    limit_price: Money | None = None  # a market order if left out
+    client_key: str | None = Field(None, min_length=8, max_length=64)
+
+
 class QuizIn(BaseModel):
     answers: list[int] = Field(max_length=20)
 
@@ -111,6 +121,10 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     broker = Broker(sessions, market)
     progress = Progress(broker)
     auth = auth or Auth(sessions)
+    exchange = Exchange(sessions)
+    stock_id = open_exchange(exchange)
+    makers = load_makers(exchange)
+    view = ExchangeView(exchange, stock_id)
 
     def logged_in(request: Request) -> tuple[dict, str]:
         found = auth.identify(request.cookies.get(COOKIE))
@@ -146,12 +160,22 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
                 log.exception("order matching failed")
             await asyncio.sleep(1)
 
+    async def bot_loop():
+        while True:
+            for maker in makers:
+                try:
+                    await asyncio.to_thread(maker.step)
+                except Exception:
+                    log.exception("a trading bot failed")
+            await asyncio.sleep(1)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         tasks = []
         if background:
             market.load(await asyncio.to_thread(feed.load_series, sessions))
-            tasks = [asyncio.create_task(refresh_loop()), asyncio.create_task(match_loop())]
+            tasks = [asyncio.create_task(refresh_loop()), asyncio.create_task(match_loop()),
+                     asyncio.create_task(bot_loop())]
         yield
         for t in tasks:
             t.cancel()
@@ -159,9 +183,11 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
 
     app = FastAPI(title="Stock Market Simulator", version="0.1.0", lifespan=lifespan,
                   openapi_url="/openapi.json" if SHOW_DOCS else None)
+    app.state.exchange, app.state.makers = exchange, makers
 
+    @app.exception_handler(ExchangeError)
     @app.exception_handler(BrokerError)
-    async def broker_error(_: Request, e: BrokerError):
+    async def refused(_: Request, e: BrokerError | ExchangeError):
         return JSONResponse({"detail": str(e)}, status_code=e.status)
 
     @app.exception_handler(AuthError)
@@ -287,6 +313,35 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     def cancel(order_id: int, user: User):
         return broker.cancel(user, order_id)
 
+    # --- the exchange -----------------------------------------------------
+    def portfolio_id(login: Login) -> int:
+        return exchange.portfolio_of(login[0]["id"], login[0]["name"])
+
+    Trader = Annotated[int, Depends(portfolio_id)]
+
+    @private.get("/exchange")
+    def exchange_now(trader: Trader):
+        return view.everything(trader)
+
+    @private.get("/exchange/candles")
+    def exchange_candles():
+        return view.candles()
+
+    @private.get("/exchange/preview")
+    def exchange_preview(trader: Trader, side: Literal["BUY", "SELL"],
+                         quantity: Annotated[int, Query(gt=0, le=10_000_000)],
+                         limit_price: Annotated[Money | None, Query()] = None):
+        return view.preview(trader, side, quantity, int(limit_price * 100) if limit_price is not None else None)
+
+    @private.post("/exchange/orders", status_code=201)
+    def exchange_place(body: ExchangeOrderIn, trader: Trader):
+        limit = int(body.limit_price * 100) if body.limit_price is not None else None
+        return view.order(exchange.place(trader, stock_id, body.side, body.quantity, limit, body.client_key))
+
+    @private.delete("/exchange/orders/{order_id}")
+    def exchange_cancel(order_id: int, trader: Trader):
+        return view.order(exchange.cancel(trader, order_id))
+
     @private.get("/progress")
     def get_progress(user: User):
         return progress.summary(user)
@@ -303,8 +358,8 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     def daily(body: DailyIn, user: User):
         return progress.answer_daily(user, body.choice)
 
-    @app.websocket("/ws/quotes")
-    async def stream(ws: WebSocket):
+    async def stream(ws: WebSocket, message, pause):
+        """Send `message(user)` to a logged-in browser, whenever it has something, until they leave."""
         if not same_origin(ws.headers):
             return await ws.close(1008)
         await ws.accept()
@@ -312,13 +367,33 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
         try:
             while True:
                 if time.monotonic() - checked > 15 or not checked:
-                    if not await asyncio.to_thread(auth.identify, ws.cookies.get(COOKIE)):
+                    login = await asyncio.to_thread(auth.identify, ws.cookies.get(COOKIE))
+                    if not login:
                         return await ws.close(4401)
                     checked = time.monotonic()
-                await ws.send_json({"status": status(), "quotes": market.quotes()})
-                await asyncio.sleep(1 if market.is_open() else 10)
+                if (data := await message(login)) is not None:
+                    await ws.send_json(data)
+                await asyncio.sleep(pause())
         except (WebSocketDisconnect, RuntimeError):
             pass
+
+    @app.websocket("/ws/quotes")
+    async def quotes_stream(ws: WebSocket):
+        async def message(_):
+            return {"status": status(), "quotes": market.quotes()}
+        await stream(ws, message, lambda: 1 if market.is_open() else 10)
+
+    @app.websocket("/ws/exchange")
+    async def exchange_stream(ws: WebSocket):
+        seen = None
+
+        async def message(login):
+            nonlocal seen
+            if seen == exchange.version:
+                return None
+            seen = exchange.version  # read first, so a change while we look is sent next time
+            return await asyncio.to_thread(lambda: view.everything(portfolio_id(login)))
+        await stream(ws, message, lambda: 0.4)
 
     app.include_router(private)
     # Last, so it only gets paths the API didn't claim.

@@ -37,7 +37,7 @@ export function group(bars, k, intraday) {
 }
 
 export function describe(b, range) {
-  const when = range === "1D" ? asTime(b.time)
+  const when = range === "1D" || range === "LIVE" ? asTime(b.time)
     : range === "1W" ? `${asDay(b.time)}, ${asTime(b.time)}` : asDate(b.time);
   return { when, open: price(b.open), high: price(b.high), low: price(b.low),
     close: price(b.close), volume: compact.format(b.volume) };
@@ -104,6 +104,7 @@ export class PriceChart {
     const up = color("--up"), down = color("--down"), accent = color("--accent"), surface = color("--surface");
     c.font = '12px "Segoe UI", system-ui, sans-serif';
 
+    const live = range === "LIVE"; // minutes that had trades, from a market that never closes
     const intraday = range === "1D" || range === "1W";
     let hi = Math.max(...bars.map((b) => b.high)), lo = Math.min(...bars.map((b) => b.low));
     const right = Math.ceil(c.measureText(price(hi)).width) + 16;
@@ -131,13 +132,13 @@ export class PriceChart {
     }
 
     // Time labels: where the label text changes, as long as there is room.
-    const label = range === "1D" ? asTime : range === "1W" || range === "1M" ? asDay : asMonth;
-    const bucket = range === "1D" ? (b) => Math.floor((b.time + IST) / 3600) : (b) => label(b.time);
+    const label = range === "1D" || live ? asTime : range === "1W" || range === "1M" ? asDay : asMonth;
+    const bucket = range === "1D" || live ? (b) => Math.floor((b.time + IST) / 3600) : (b) => label(b.time);
     let edge = -Infinity;
     c.fillStyle = muted;
     shown.forEach((b, i) => {
       if (i && bucket(b) === bucket(shown[i - 1])) return;
-      if (!i && range !== "1D" && range !== "1W" && range !== "1M") return;
+      if (!i && !live && range !== "1D" && range !== "1W" && range !== "1M") return;
       const text = i && range === "1D" ? asHour(b.time) : label(b.time), tw = c.measureText(text).width;
       const tx = Math.max(0, x(i) - tw / 2);
       if (tx < edge + 20 || tx + tw > plotW) return;

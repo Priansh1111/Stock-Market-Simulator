@@ -1,6 +1,7 @@
 # Stock Market Simulator
 
-Learn trading with virtual money on real NSE price movements, replayed 35 days late.
+Learn trading with virtual money on real NSE price movements, replayed 35 days late, or trade a made-up
+company with other users and a bot on the app's own exchange.
 
 ## Run it
 
@@ -32,6 +33,8 @@ Tests: `.venv\Scripts\python.exe -m pytest`
 - **Charges:** STT, exchange, SEBI, stamp duty and GST are approximated in `app/broker.py`.
 - **Learning:** lessons, quiz answers and daily questions live in `backend/content/learn.json`. Each
   mission, lesson and badge counts once, and nothing rewards profit or the number of trades.
+- **Exchange:** a separate market for one made-up company, Demo Industries. Its price comes only from orders
+  matched between users and a trading bot. See [docs/exchange-tables.md](docs/exchange-tables.md).
 - **Money** is stored as whole paise.
 
 | File | Purpose |
@@ -40,10 +43,13 @@ Tests: `.venv\Scripts\python.exe -m pytest`
 | `backend/app/feed.py` | Downloads and caches prices |
 | `backend/app/market.py` | Replay clock, quotes, candles |
 | `backend/app/broker.py` | Orders, cash, holdings, profit/loss |
+| `backend/app/exchange/` | The exchange: tables, order book, matching, bot |
 | `backend/app/progress.py` | Missions, lessons, badges, XP, streak |
 | `backend/app/auth.py` | Accounts, passwords, JWT sessions, guess limits |
-| `backend/app/main.py` | HTTP API, the `/ws/quotes` live stream, and serving the pages |
-| `frontend/app.js` | Screens, order form, live updates |
+| `backend/app/main.py` | HTTP API, the `/ws/quotes` and `/ws/exchange` live streams, and serving the pages |
+| `frontend/app.js` | Practice screens, order form, live updates |
+| `frontend/exchange.js` | Exchange screen |
+| `frontend/ui.js` | Helpers shared by the screens |
 | `frontend/chart.js` | Price chart |
 | `frontend/styles.css` | Layout, light and dark themes |
 
@@ -76,7 +82,7 @@ Settings for putting it online, as environment variables:
 - Prices come from Yahoo Finance through the unofficial `yfinance` library, which is meant for
   personal use. A public launch needs licensed data and a check of SEBI's current rules.
 - Because prices are 35 days old, a user can look up what happened next.
-- Run a single server process; order matching relies on it.
+- Run a single server process; order matching and the exchange rely on it.
 
 ## Roadmap
 
@@ -84,4 +90,6 @@ Settings for putting it online, as environment variables:
 2. Trading-app interface (done)
 3. Gamification (done: missions, XP and levels, badges, learning streak)
 4. Login and security (done)
-5. AI tutor with RAG
+5. Exchange (done: order book, market and limit orders, live feed, one simple bot)
+6. More trading bots
+7. AI tutor with RAG

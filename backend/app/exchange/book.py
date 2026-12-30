@@ -159,6 +159,6 @@ class OrderBook:
         if side not in self.queues:
             raise ValueError("Side must be BUY or SELL")
         if price is not None and (type(price) is not int or price <= 0 or price % self.tick_size):
-            raise ValueError(f"Price must be a positive multiple of {self.tick_size} paise")
+            raise ValueError(f"Price must be above zero, in steps of ₹{self.tick_size / 100:.2f}")
         if type(quantity) is not int or quantity <= 0:
             raise ValueError("Quantity must be a whole number above zero")

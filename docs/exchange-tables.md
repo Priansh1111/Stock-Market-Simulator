@@ -1,7 +1,7 @@
 # Exchange tables (Layer 1 design)
 
-Status: **agreed**. The tables (`backend/app/exchange/tables.py`) and the order book
-(`backend/app/exchange/book.py`) are written and tested, but not connected to each other or to the app yet.
+Status: **built, not in the app yet**. The tables are in `backend/app/exchange/tables.py`, the order book in
+`book.py`, and `engine.py` connects the two. Nothing in the running app uses them so far.
 The tables start with `ex_` so they sit beside the Practice mode tables.
 
 ## Decisions
@@ -32,7 +32,7 @@ erDiagram
 | `ex_bots` | A bot's strategy | strategy, settings, on or off |
 | `ex_portfolios` | A trader's cash | starting cash, cash, reserved |
 | `ex_positions` | One stock held by one trader | quantity, reserved, cost, realised profit/loss |
-| `ex_orders` | An order | side, type, limit price, quantity, filled, status, sequence |
+| `ex_orders` | An order | side, type, limit price, quantity, filled, value, fees, status, reason, sequence |
 | `ex_trades` | A match between two orders | price, quantity, both orders, fees |
 
 ## Why it is built this way
@@ -54,10 +54,20 @@ erDiagram
 4. If your new order would trade with your own waiting order, the rest of the new order is cancelled.
 5. An order, its trades, and the cash and share changes are saved together or not at all.
 
-## The order book
+## How an order is processed
 
-`OrderBook` holds the waiting orders of one stock and applies rules 1 and 4. It takes limit orders only so
-far. It doesn't check cash or shares: the code that saves orders must do that before placing one.
+`OrderBook` (`book.py`) holds the waiting orders of one stock and decides who trades with whom. `Exchange`
+(`engine.py`) does the rest, one order at a time:
+
+1. Check the order, and that the trader has the free cash or shares.
+2. Match it in the book.
+3. Save the order, its trades and all balance changes in one database transaction.
+
+If saving fails, the database undoes everything and the books are rebuilt from it.
+
+- **Charges are worked out on an order's total so far**, not per trade. Otherwise the rounding of many small
+  trades could cost more than was held for the order. `value` and `fees` on `ex_orders` keep those totals.
+- **Only one copy of the app may run the exchange**, because each copy would have its own books in memory.
 
 ## Later
 

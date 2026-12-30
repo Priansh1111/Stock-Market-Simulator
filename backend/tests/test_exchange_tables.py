@@ -35,19 +35,19 @@ def refused(db, table, **row):
 
 def test_valid_orders_and_trade(db):
     for i, change in enumerate([{}, {"side": "SELL", "portfolio_id": 2},
-                                {"filled": 10, "status": "FILLED", "closed_at": 2},
-                                {"filled": 4, "status": "CANCELLED", "closed_at": 2},
-                                {"type": "MARKET", "limit_price": None, "filled": 3, "status": "CANCELLED", "closed_at": 1}]):
+                                {"filled": 10, "value": 10, "status": "FILLED", "closed_at": 2},
+                                {"filled": 4, "value": 4, "status": "CANCELLED", "closed_at": 2},
+                                {"type": "MARKET", "limit_price": None, "filled": 3, "value": 3, "status": "CANCELLED", "closed_at": 1}]):
         db.execute(insert(ExchangeOrder).values(**ORDER | change | {"sequence": i + 1}))
     db.execute(insert(Trade).values(**TRADE))
     db.commit()
 
 
 @pytest.mark.parametrize("change", [
-    {"quantity": 0}, {"filled": 11}, {"filled": -1}, {"side": "HOLD"}, {"status": "LOST"},
-    {"limit_price": None}, {"limit_price": 0}, {"filled": 10}, {"closed_at": 5},
-    {"status": "FILLED", "filled": 9, "closed_at": 5}, {"status": "CANCELLED"},
-    {"type": "MARKET", "limit_price": None}, {"type": "MARKET", "filled": 10, "status": "FILLED", "closed_at": 1},
+    {"quantity": 0}, {"filled": 11, "value": 11}, {"filled": -1, "value": 1}, {"filled": 5}, {"value": 5}, {"fees": -1}, {"side": "HOLD"}, {"status": "LOST"},
+    {"limit_price": None}, {"limit_price": 0}, {"filled": 10, "value": 10}, {"closed_at": 5},
+    {"status": "FILLED", "filled": 9, "value": 9, "closed_at": 5}, {"status": "CANCELLED"},
+    {"type": "MARKET", "limit_price": None}, {"type": "MARKET", "filled": 10, "value": 10, "status": "FILLED", "closed_at": 1},
     {"portfolio_id": 99}, {"stock_id": 99}])
 def test_impossible_orders_are_refused(db, change):
     refused(db, ExchangeOrder, **ORDER | change)

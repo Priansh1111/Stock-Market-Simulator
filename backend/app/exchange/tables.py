@@ -92,7 +92,12 @@ class ExchangeOrder(Base):
     limit_price: Mapped[int | None] = mapped_column(BigInteger)
     quantity: Mapped[int] = mapped_column(BigInteger)
     filled: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Totals over all of the order's trades. Charges are worked out on the total, so an order
+    # that fills in many pieces costs the same as one that fills at once.
+    value: Mapped[int] = mapped_column(BigInteger, default=0)
+    fees: Mapped[int] = mapped_column(BigInteger, default=0)
     status: Mapped[str] = mapped_column(default="OPEN")
+    reason: Mapped[str | None]  # why it was cancelled, in words for the user
     # Chosen by the sender, so a retry after a lost reply can't place the order twice.
     client_key: Mapped[str | None]
     created_at: Mapped[int] = mapped_column(BigInteger)
@@ -101,6 +106,7 @@ class ExchangeOrder(Base):
         one_of("side", "BUY", "SELL"), one_of("type", "LIMIT", "MARKET"),
         one_of("status", "OPEN", "FILLED", "CANCELLED"),
         CheckConstraint("quantity > 0 AND filled >= 0 AND filled <= quantity", name="filled_valid"),
+        CheckConstraint("value >= 0 AND fees >= 0 AND (filled = 0) = (value = 0)", name="totals_valid"),
         CheckConstraint("(status = 'FILLED') = (filled = quantity)", name="filled_means_all"),
         CheckConstraint("(status = 'OPEN') = (closed_at IS NULL)", name="closed_time"),
         CheckConstraint("(type = 'LIMIT') = (limit_price IS NOT NULL)", name="limit_has_price"),

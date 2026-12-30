@@ -84,6 +84,30 @@ def test_an_order_filled_before_reaching_your_own_is_filled(book):
     assert book.place(B, BUY, 10000, 5).status == "FILLED"
 
 
+def test_a_market_order_takes_the_best_prices_and_never_waits(book):
+    book.place(A, SELL, 10005, 5)
+    book.place(A, SELL, 10000, 5)
+    placed = book.place(B, BUY, None, 12)
+    assert placed.fills == (Fill(2, 10000, 5), Fill(1, 10005, 5))
+    assert (placed.status, placed.remaining, placed.stopped) == ("CANCELLED", 2, "EMPTY")
+    assert not book.orders
+    book.place(A, BUY, 9000, 5)
+    assert book.place(B, SELL, None, 5).status == "FILLED"
+    placed = book.place(B, SELL, None, 5)
+    assert (placed.status, placed.fills, placed.stopped) == ("CANCELLED", (), "EMPTY")
+
+
+def test_a_market_order_stays_within_its_budget(book):
+    book.place(A, SELL, 10000, 5)
+    book.place(A, SELL, 11000, 5)
+    placed = book.place(B, BUY, None, 10, budget=71999)  # 5 at 10000 leaves 21999: one more, not two
+    assert placed.fills == (Fill(1, 10000, 5), Fill(2, 11000, 1))
+    assert (placed.status, placed.remaining, placed.stopped) == ("CANCELLED", 4, "CASH")
+    assert book.depth(SELL) == [Level(11000, 4, 1)]
+    assert book.place(B, BUY, None, 1, budget=0).stopped == "CASH"
+    assert book.place(B, BUY, None, 4, budget=44000).status == "FILLED"
+
+
 def test_cancel(book):
     for trader in (A, B, C):
         book.place(trader, BUY, 10000, 5)
@@ -101,7 +125,7 @@ def test_depth_adds_up_each_price_best_first(book):
 
 
 @pytest.mark.parametrize("side,price,quantity", [
-    ("HOLD", 10000, 1), (BUY, 0, 1), (BUY, -5, 1), (BUY, 10001, 1), (BUY, 10000.0, 1), (BUY, None, 1),
+    ("HOLD", 10000, 1), (BUY, 0, 1), (BUY, -5, 1), (BUY, 10001, 1), (BUY, 10000.0, 1),
     (BUY, 10000, 0), (BUY, 10000, -1), (BUY, 10000, 1.5), (BUY, 10000, True)])
 def test_bad_orders_change_nothing(book, side, price, quantity):
     with pytest.raises(ValueError):
@@ -113,6 +137,7 @@ def test_bad_orders_change_nothing(book, side, price, quantity):
     [Order(1, A, BUY, 10000, 5), Order(2, B, SELL, 10000, 5)],  # should have traded
     [Order(1, A, BUY, 10000, 5), Order(1, B, BUY, 10000, 5)],
     [Order(9, A, BUY, 10000, 5)],
+    [Order(1, A, BUY, None, 5)],
     [Order(1, A, BUY, 10000, 0)]])
 def test_a_damaged_book_is_not_rebuilt(waiting):
     with pytest.raises(ValueError):
@@ -125,14 +150,19 @@ class SlowBook:
     def __init__(self):
         self.waiting, self.sequence = [], 0
 
-    def place(self, trader, side, price, quantity):
+    def place(self, trader, side, price, quantity, budget=None):
         self.sequence += 1
+        market = price is None
+        if market:
+            price = 10**9 if side == BUY else 0
         fills = []
         while quantity:
             if side == BUY:
                 matches = sorted((o["price"], o["seq"]) for o in self.waiting if o["side"] == SELL and o["price"] <= price)
             else:
                 matches = sorted((-o["price"], o["seq"]) for o in self.waiting if o["side"] == BUY and o["price"] >= price)
+            if not matches and market:
+                return "CANCELLED", quantity, fills
             if not matches:
                 self.waiting.append(dict(seq=self.sequence, trader=trader, side=side, price=price, left=quantity))
                 return "OPEN", quantity, fills
@@ -140,6 +170,10 @@ class SlowBook:
             if maker["trader"] == trader:
                 return "CANCELLED", quantity, fills
             traded = min(quantity, maker["left"])
+            while budget is not None and sum(p * q for _, p, q in fills) + traded * maker["price"] > budget:
+                traded -= 1
+            if not traded:
+                return "CANCELLED", quantity, fills
             fills.append((maker["seq"], maker["price"], traded))
             quantity -= traded
             maker["left"] -= traded
@@ -166,6 +200,9 @@ def test_random_trading_matches_the_slow_book(seed):
             dropped_total += removed.remaining if removed else 0
         else:
             order = (rng.randint(1, 6), rng.choice([BUY, SELL]), 10000 + 5 * rng.randint(-6, 6), rng.randint(1, 50))
+            if rng.random() < 0.2:  # a market order, sometimes with a budget
+                budget = rng.randint(0, 500000) if order[1] == BUY and rng.random() < 0.5 else None
+                order = (*order[:2], None, order[3], budget)
             got = book.place(*order)
             assert (got.status, got.remaining, [(f.maker, f.price, f.quantity) for f in got.fills]) == slow.place(*order)
             seen.add((got.status, bool(got.fills)))

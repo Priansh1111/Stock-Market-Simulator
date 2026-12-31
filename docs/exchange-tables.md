@@ -1,7 +1,7 @@
 # Exchange tables (Layer 1 design)
 
 Status: **in the app**, on the Exchange tab. The tables are in `backend/app/exchange/tables.py`, the order book
-in `book.py`, `engine.py` connects the two, `bots.py` has the trading bot and `views.py` what the page shows.
+in `book.py`, `engine.py` connects the two, `bots.py` has the trading bots and `views.py` what the page shows.
 The tables start with `ex_` so they sit beside the Practice mode tables.
 
 ## Decisions
@@ -70,21 +70,40 @@ If saving fails, the database undoes everything and the books are rebuilt from i
   trades could cost more than was held for the order. `value` and `fees` on `ex_orders` keep those totals.
 - **Only one copy of the app may run the exchange**, because each copy would have its own books in memory.
 
-## The trading bot
+## The trading bots
 
-A market maker with 10 lakh shares and Rs 10 crore. It keeps five offers to buy and five to sell around a
-middle price, 10 paise apart, and checks them once a second. The middle price starts at Rs 100 and moves one
-tick (5 paise) for every 500 shares people buy from it or sell to it. It has no special access: its orders go
-through the exchange like anyone else's. Its settings are in the `ex_bots` row, copied from `MAKER` in
-`bots.py` when the exchange is first opened.
+Six bots trade all the time. Each starts with 10 lakh shares and Rs 10 crore, and is given a turn about once a
+second. They have no special access: their orders go through the exchange like anyone else's.
+
+- **Market maker (1):** keeps five offers to buy and five to sell around a middle price, 10 paise apart, with
+  300 shares at each. The middle price starts at Rs 100 and moves 10 paise for every 400 shares people buy
+  from it or sell to it.
+- **Random traders (3):** place an order of 10 to 150 shares about every six seconds. Most are market orders;
+  the rest are limit orders, cancelled after about a minute. A mood that lasts about five minutes makes buying
+  or selling likelier. The further they get from their starting shares, the likelier they are to go back.
+- **Trend followers (2):** compare a quick average of the price with a slow one. They buy when the quick one is
+  at least 20 paise higher and sell when it is as much lower, up to 3,000 shares from where they started. One
+  watches the last couple of minutes, the other about five.
+
+The settings are at the top of `bots.py`, which also explains them. They are copied to the `ex_bots` rows at
+every start, and missing bots are added then. To stop a bot, set `enabled` to false on its row.
+
+In simulated runs of 1.5 hours, the price stayed between Rs 97 and Rs 103 and there were about 1,800 trades an
+hour. Buying as much as Rs 1 lakh allows and selling it a minute later lost money 14 times out of 15.
+
+The bots add about 11 to 14 MB to the database for each full day the app runs.
 
 ## The live feed
 
 `/ws/exchange` sends the order book, latest trades and the user's own account whenever something changes, at
 most about twice a second. Who placed an order is never sent to other users.
 
+The chart and the 24-hour figures come from one candle per minute kept in memory (`History` in `views.py`),
+which reads only the trades made since it last looked.
+
 ## Later
 
+- Old bot orders and trades are never deleted. A server left running for months will need a way to archive them.
 - Seasons (Layer 3) add a season to `ex_portfolios`, giving a trader one portfolio per season.
 - Moving to PostgreSQL: the older Practice tables store money in 32-bit columns there, which overflow above
   about Rs 2.1 crore. They need the 64-bit type used here before the move.

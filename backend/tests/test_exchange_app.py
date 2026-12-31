@@ -1,13 +1,16 @@
 import random
+from dataclasses import dataclass
 
 import pytest
 from sqlalchemy import func, select
 
 from app.broker import charges
-from app.exchange.bots import BOT_SHARES, START_PRICE, load_makers, open_exchange
+from app.exchange.bots import (BOT_SHARES, HOUSE_BOTS, NOISE, START_PRICE, TREND, MarketMaker, RandomTrader,
+                               TrendFollower, load_bots, open_exchange)
 from app.exchange.book import BUY, SELL
 from app.exchange.engine import Exchange, ExchangeError
 from app.exchange.tables import Bot, ExchangeOrder, Position, Stock, Trader
+from app.exchange.views import ExchangeView
 from test_exchange_engine import World
 from test_simulator import Sim
 
@@ -18,7 +21,8 @@ class App(Sim):
     def __init__(self):
         super().__init__()
         self.ex = self.app.state.exchange
-        self.bot, = self.app.state.makers
+        self.bots = self.app.state.bots
+        self.bot = self.bots[0]  # the market maker
         self.now_us = 1_800_000_000 * 10**6
         self.ex.clock = lambda: self.now_us
         self.bot.step()
@@ -37,7 +41,7 @@ class App(Sim):
     def audit(self):
         world = World.__new__(World)
         world.ex, world.sessions, world.stock = self.ex, self.ex.sessions, self.bot.stock_id
-        world.issued = {self.bot.portfolio_id: BOT_SHARES * START_PRICE}
+        world.issued = {bot.portfolio_id: BOT_SHARES * START_PRICE for bot in self.bots}
         world.audit()
 
     def order_count(self):
@@ -58,35 +62,35 @@ def test_a_new_user_sees_an_open_market(app):
     assert (market["symbol"], market["price"], market["change"], market["volume"]) == ("DEMO", 100, 0, 0)
     assert [x["price"] for x in market["buyers"]] == [99.9, 99.8, 99.7, 99.6, 99.5]
     assert [x["price"] for x in market["sellers"]] == [100.1, 100.2, 100.3, 100.4, 100.5]
-    assert [x["quantity"] for x in market["sellers"]] == [100, 200, 300, 400, 500]
+    assert {x["quantity"] for x in market["sellers"] + market["buyers"]} == {300}
     assert (account["cash"], account["shares"], account["orders"], account["avg_cost"]) == (100000, 0, [], None)
     assert app.http.get("/api/exchange/candles").json() == []
 
 
 def test_buying_and_selling_from_the_bot(app):
-    done = app.send("BUY", 150).json()
-    assert (done["type"], done["status"], done["filled"], done["avg_price"]) == ("MARKET", "FILLED", 150, 100.13)
-    value = 100 * 10010 + 50 * 10020
+    done = app.send("BUY", 400).json()
+    assert (done["type"], done["status"], done["filled"], done["avg_price"]) == ("MARKET", "FILLED", 400, 100.12)
+    value = 300 * 10010 + 100 * 10020
     seen = app.look()
     account, market = seen["account"], seen["market"]
     assert account["cash"] == (10**7 - value - charges(BUY, value)) / 100
-    assert account["shares"] == account["free_shares"] == 150 and account["value"] == 150 * 100.2
+    assert account["shares"] == account["free_shares"] == 400 and account["value"] == 400 * 100.2
     assert account["total_pnl"] == round((account["cash"] + account["value"]) - 100000, 2)
-    assert (market["price"], market["volume"], market["high"], market["low"]) == (100.2, 150, 100.2, 100.1)
-    assert [(t["price"], t["quantity"], t["side"]) for t in market["trades"]] == [(100.2, 50, "BUY"), (100.1, 100, "BUY")]
-    assert app.send("SELL", 150).json()["status"] == "FILLED"
+    assert (market["price"], market["volume"], market["high"], market["low"]) == (100.2, 400, 100.2, 100.1)
+    assert [(t["price"], t["quantity"], t["side"]) for t in market["trades"]] == [(100.2, 100, "BUY"), (100.1, 300, "BUY")]
+    assert app.send("SELL", 400).json()["status"] == "FILLED"
     assert app.look()["account"]["shares"] == 0
 
 
 def test_the_bot_refills_and_its_price_follows_demand(app):
     app.send("BUY", 700)
-    assert app.prices()[1] == [100.4, 100.5]
+    assert app.prices()[1] == [100.3, 100.4, 100.5]
     app.bot.step()
-    assert app.prices() == ([99.95, 99.85, 99.75, 99.65, 99.55], [100.15, 100.25, 100.35, 100.45, 100.55])
-    assert app.look()["market"]["sellers"][0]["quantity"] == 100
+    assert app.prices() == ([100.0, 99.9, 99.8, 99.7, 99.6], [100.2, 100.3, 100.4, 100.5, 100.6])
+    assert {x["quantity"] for x in app.look()["market"]["sellers"]} == {300}
     app.send("SELL", 700)
     app.bot.step()
-    assert app.prices()[1][0] == 100.1  # back where it began
+    assert app.prices() == ([99.9, 99.8, 99.7, 99.6, 99.5], [100.1, 100.2, 100.3, 100.4, 100.5])  # back where it began
     assert app.look()["account"]["total_pnl"] < 0  # going round in circles only costs money
 
 
@@ -102,13 +106,13 @@ def test_the_bot_does_nothing_while_nothing_happens(app):
 
 def test_the_bot_trades_with_a_users_good_offer(app):
     app.send("BUY", 600)
-    waiting = app.send("SELL", 200, 99.95).json()  # the bot still bids 99.90, but is about to bid 99.95
+    waiting = app.send("SELL", 300, 99.95).json()  # the bot still bids 99.90, but is about to bid 100.00
     assert waiting["status"] == "OPEN"
     app.bot.step()
     order = app.look()["account"]["orders"][0]
-    assert (order["id"], order["filled"], order["avg_price"]) == (waiting["id"], 100, 99.95)
+    assert (order["id"], order["filled"], order["avg_price"]) == (waiting["id"], 300, 99.95)
     trade = app.look()["market"]["trades"][0]
-    assert (trade["quantity"], trade["side"]) == (100, "BUY")
+    assert (trade["quantity"], trade["side"]) == (300, "BUY")
     for _ in range(5):
         app.bot.step()
     assert app.look()["account"]["orders"][0]["status"] == "FILLED"
@@ -131,18 +135,18 @@ def test_the_bot_copes_with_a_paused_stock_and_can_be_switched_off(app):
     assert app.look()["market"]["open"] is False
     assert app.send("BUY", 1).status_code == 409
     with app.ex.sessions.begin() as db:
-        db.scalar(select(Bot)).enabled = False
-    assert load_makers(app.ex) == []
+        db.get(Bot, 1).enabled = False
+    assert len(load_bots(app.ex)) == len(HOUSE_BOTS) - 1
 
 
 def test_opening_twice_changes_nothing(app):
     again = Exchange(app.ex.sessions)
     assert open_exchange(again) == app.bot.stock_id
     with app.ex.sessions() as db:
-        assert db.scalar(select(func.count()).select_from(Trader).where(Trader.kind == "BOT")) == 1
-        assert db.scalar(select(func.sum(Position.starting_quantity))) == BOT_SHARES
+        assert db.scalar(select(func.count()).select_from(Trader).where(Trader.kind == "BOT")) == len(HOUSE_BOTS)
+        assert db.scalar(select(func.sum(Position.starting_quantity))) == BOT_SHARES * len(HOUSE_BOTS)
     before = app.order_count()
-    load_makers(again)[0].step()  # after a restart its old offers are still good
+    load_bots(again)[0].step()  # after a restart its old offers are still good
     assert app.order_count() == before
 
 
@@ -189,20 +193,24 @@ def test_preview_matches_what_happens(app):
 
 
 def test_daily_figures_and_candles(app):
-    app.send("BUY", 100)  # 100.10
+    app.send("BUY", 300)  # 100.10
     app.send("BUY", 1)  # 100.20, in the same minute
     app.now_us += 5 * 60 * 10**6
     app.send("SELL", 100)  # 99.90
     candles = app.http.get("/api/exchange/candles").json()
     assert [(c["open"], c["high"], c["low"], c["close"], c["volume"]) for c in candles] == \
-        [(100.1, 100.2, 100.1, 100.2, 101), (99.9, 99.9, 99.9, 99.9, 100)]
+        [(100.1, 100.2, 100.1, 100.2, 301), (99.9, 99.9, 99.9, 99.9, 100)]
     assert candles[1]["time"] - candles[0]["time"] == 300
     assert app.look()["market"]["change"] == -0.1  # against the starting price
+    assert len(app.http.get("/api/exchange/candles?minutes=3").json()) == 1
+    fresh = ExchangeView(app.ex, app.bot.stock_id)  # as after a restart
+    assert fresh.market() == app.look()["market"]
     app.now_us += 24 * 3600 * 10**6 - 60 * 10**6
     app.bot.step()
     app.send("BUY", 1)  # 100.10; the first two trades are more than a day old now
     market = app.look()["market"]
-    assert (market["volume"], market["change"]) == (101, -0.1)  # against 100.20
+    assert (market["volume"], market["change"], market["high"]) == (101, -0.1, 100.1)  # against 100.20
+    assert ExchangeView(app.ex, app.bot.stock_id).market() == market
 
 
 def test_the_live_feed(app):
@@ -240,3 +248,106 @@ def test_random_trading_with_the_bot_balances(app):
             assert buyers and sellers and buyers[0].price < sellers[0].price
         if step % 20 == 0:
             app.audit()
+
+
+@dataclass
+class Dice:
+    """Stands in for chance: always rolls the same number."""
+    roll: float
+    size: int = 100
+
+    def random(self):
+        return self.roll
+
+    def randint(self, low, high):
+        return max(low, min(high, self.size))
+
+    def uniform(self, low, high):
+        return low + (high - low) * self.roll
+
+
+def bot_orders(app, bot):
+    with app.ex.sessions() as db:
+        return list(db.scalars(select(ExchangeOrder).where(ExchangeOrder.portfolio_id == bot.portfolio_id)
+                               .order_by(ExchangeOrder.id)))
+
+
+def test_a_random_trader_trades_both_ways(app):
+    bot = next(b for b in app.bots if isinstance(b, RandomTrader))
+    bot.rng = Dice(0.01)  # acts, is in a selling mood, but rolls low enough to buy, with a limit order
+    bot.step()
+    order, = bot_orders(app, bot)
+    assert (order.side, order.type, order.limit_price, order.quantity) == (BUY, "LIMIT", 9995, 100)  # one tick ahead
+    bot.rng = Dice(0.99)
+    bot.step()
+    assert len(bot_orders(app, bot)) == 1  # a high roll means not now
+    bot.rng = Dice(0.1)
+    bot.step()
+    assert [o.status for o in bot_orders(app, bot)] == ["OPEN", "OPEN"]  # still patient
+    app.now_us += (NOISE["patience"] + 1) * 10**6
+    bot.step()
+    assert [o.status for o in bot_orders(app, bot)] == ["CANCELLED", "CANCELLED", "OPEN"]  # gave up waiting, tried again
+
+
+def test_a_random_trader_goes_back_to_its_starting_shares(app):
+    bot = next(b for b in app.bots if isinstance(b, RandomTrader))
+    bot.mood = NOISE["mood"]
+    assert bot.chance_to_buy(0) == 0.5 + NOISE["mood"]
+    assert bot.chance_to_buy(NOISE["drift"]) < 0.5 < bot.chance_to_buy(-NOISE["drift"])
+    bot.mood = 0
+    assert (bot.chance_to_buy(NOISE["drift"]), bot.chance_to_buy(-NOISE["drift"] * 9)) == (0, 1)
+
+
+def test_a_trend_follower_follows_up_to_its_limit(app):
+    bot = next(b for b in app.bots if isinstance(b, TrendFollower))
+    bot.rng = Dice(0, size=70)  # doesn't divide its limit evenly
+    for _ in range(50):
+        bot.step()
+    assert bot_orders(app, bot) == []  # a flat price is no trend
+    prices = iter(range(10000, 20000, 5))
+    bot.best_prices = lambda: (price := next(prices), price)
+    for _ in range(100):
+        bot.step()
+        app.bot.step()
+    assert bot.look()[0] == TREND["most"] and {o.side for o in bot_orders(app, bot)} == {BUY}
+    prices = iter(range(10500, 0, -5))
+    for _ in range(200):
+        bot.step()
+        app.bot.step()
+    assert bot.look()[0] == -TREND["most"]
+
+
+def test_a_big_order_cannot_be_sold_straight_back_at_a_profit(app):
+    """However much is bought, in one go or several, the bot's own offers never pay for a round trip."""
+    whale = app.ex.add_trader("Whale", 10**10)
+    for pieces in ([300], [400], [1500], [1200, 1200], [399, 401, 700], [1500] * 6):
+        start = app.ex.spendable(whale, app.bot.stock_id)
+        for side in (BUY, SELL):
+            for quantity in pieces:
+                assert app.ex.place(whale, app.bot.stock_id, side, quantity).status == "FILLED"
+                app.bot.step()
+        assert app.ex.spendable(whale, app.bot.stock_id) < start, pieces
+
+
+def test_all_the_bots_together(app):
+    for i, bot in enumerate(app.bots):
+        bot.rng = random.Random(i)
+    prices = set()
+    for second in range(900):
+        app.now_us += 10**6
+        for bot in app.bots:
+            bot.step()
+        best = app.bot.best_prices()
+        assert best and best[0] < best[1]
+        prices.add(sum(best) / 2)
+    market = app.look()["market"]
+    assert len(prices) > 5 and market["volume"] > 5000 and 9000 < min(prices) < max(prices) < 11000
+    app.audit()
+
+
+def test_settings_in_the_code_reach_an_existing_database(app):
+    with app.ex.sessions.begin() as db:
+        db.get(Bot, 1).settings = {"old": True}
+    open_exchange(app.ex)
+    maker = load_bots(app.ex)[0]
+    assert isinstance(maker, MarketMaker) and maker.settings == HOUSE_BOTS["Market maker"][1]

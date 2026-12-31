@@ -112,7 +112,8 @@ input[aria-invalid="true"] { border-color: var(--down); }
 dt { color: var(--muted); font-size: 13px; } dd { font-weight: 600; }
 details { border-top: 1px solid var(--line); }
 summary { cursor: pointer; padding: 10px 0; color: var(--accent); font-weight: 600; }
-details p { max-width: 70ch; } details p + p { margin-top: 10px; }
+details p { max-width: 70ch; } details :is(p, ul) + :is(p, ul) { margin-top: 10px; }
+details ul { max-width: 70ch; padding-left: 20px; } details li + li { margin-top: 4px; }
 
 #view-exchange { grid-template-columns: 300px minmax(0, 1fr) 300px; align-items: start; }
 #x-plot { height: 300px; }

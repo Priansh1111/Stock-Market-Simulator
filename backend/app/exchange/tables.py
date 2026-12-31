@@ -119,7 +119,15 @@ class ExchangeOrder(Base):
         # The live order book, small and already in matching order. Used to rebuild it on restart.
         Index("ex_orders_book", "stock_id", "side", "limit_price", "sequence",
               sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")),
+        # One trader's waiting orders. Bots look at theirs every few seconds.
+        Index("ex_orders_waiting", "portfolio_id", "stock_id",
+              sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")),
     )
+
+
+# Spelled out rather than sent as a parameter, because databases only use the two indexes above
+# when they can see that the query is about open orders.
+IS_OPEN = text("ex_orders.status = 'OPEN'")
 
 
 class Trade(Base):

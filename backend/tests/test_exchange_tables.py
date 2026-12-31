@@ -1,11 +1,11 @@
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.db import Base, make_sessions
-from app.exchange.tables import Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
+from app.exchange.tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
 
 ORDER = dict(portfolio_id=1, stock_id=1, sequence=1, side="BUY", type="LIMIT", limit_price=10000,
              quantity=10, filled=0, status="OPEN", client_key=None, created_at=1, closed_at=None)
@@ -88,6 +88,24 @@ def test_book_index_serves_matching_order(db):
     plan = db.execute(text("EXPLAIN QUERY PLAN SELECT * FROM ex_orders WHERE status = 'OPEN' AND stock_id = 1 "
                            "AND side = 'SELL' ORDER BY limit_price, sequence")).all()
     assert "ex_orders_book" in str(plan) and "TEMP B-TREE" not in str(plan)
+
+
+def test_waiting_orders_are_found_without_reading_old_ones(db):
+    on_stock, by_trader = ExchangeOrder.stock_id == 1, ExchangeOrder.portfolio_id == 1
+    for conditions, index in (((on_stock, by_trader), "ex_orders_waiting"), ((on_stock,), "ex_orders_book")):
+        query = select(ExchangeOrder).where(*conditions, IS_OPEN).compile(db.bind, compile_kwargs={"literal_binds": True})
+        assert index in str(db.execute(text(f"EXPLAIN QUERY PLAN {query}")).all())
+
+
+def test_an_older_database_gets_new_indexes(tmp_path):
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    indexes = "SELECT name FROM sqlite_master WHERE type = 'index'"
+    with make_sessions(url)() as s:
+        s.execute(text("DROP INDEX ex_orders_waiting"))
+        s.commit()
+        assert "ex_orders_waiting" not in s.scalars(text(indexes)).all()
+    with make_sessions(url)() as s:
+        assert "ex_orders_waiting" in s.scalars(text(indexes)).all()
 
 
 def test_definitions_are_valid_postgresql():

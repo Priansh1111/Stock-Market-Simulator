@@ -21,7 +21,7 @@ from .broker import Broker, BrokerError
 from .config import (DB_PATH, FRONTEND_DIR, HOSTS, HTTPS, INSTRUMENTS, IST, LAG_DAYS, REFRESH_SECONDS,
                      SESSION_DAYS, SHOW_DOCS)
 from .db import make_sessions
-from .exchange.bots import load_makers, open_exchange
+from .exchange.bots import load_bots, open_exchange
 from .exchange.engine import Exchange, ExchangeError
 from .exchange.views import ExchangeView
 from .market import Market
@@ -123,7 +123,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     auth = auth or Auth(sessions)
     exchange = Exchange(sessions)
     stock_id = open_exchange(exchange)
-    makers = load_makers(exchange)
+    bots = load_bots(exchange)
     view = ExchangeView(exchange, stock_id)
 
     def logged_in(request: Request) -> tuple[dict, str]:
@@ -162,9 +162,9 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
 
     async def bot_loop():
         while True:
-            for maker in makers:
+            for bot in bots:
                 try:
-                    await asyncio.to_thread(maker.step)
+                    await asyncio.to_thread(bot.step)
                 except Exception:
                     log.exception("a trading bot failed")
             await asyncio.sleep(1)
@@ -183,7 +183,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
 
     app = FastAPI(title="Stock Market Simulator", version="0.1.0", lifespan=lifespan,
                   openapi_url="/openapi.json" if SHOW_DOCS else None)
-    app.state.exchange, app.state.makers = exchange, makers
+    app.state.exchange, app.state.bots = exchange, bots
 
     @app.exception_handler(ExchangeError)
     @app.exception_handler(BrokerError)
@@ -324,8 +324,8 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
         return view.everything(trader)
 
     @private.get("/exchange/candles")
-    def exchange_candles():
-        return view.candles()
+    def exchange_candles(minutes: int = Query(1440, ge=1, le=1440)):
+        return view.candles(minutes)
 
     @private.get("/exchange/preview")
     def exchange_preview(trader: Trader, side: Literal["BUY", "SELL"],

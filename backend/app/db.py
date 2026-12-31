@@ -103,4 +103,7 @@ def make_sessions(url: str):
         conn.execute("PRAGMA busy_timeout=10000")
 
     Base.metadata.create_all(engine)
+    for table in Base.metadata.tables.values():  # create_all skips new indexes on tables that already exist
+        for index in table.indexes:
+            index.create(engine, checkfirst=True)
     return sessionmaker(engine, expire_on_commit=False)

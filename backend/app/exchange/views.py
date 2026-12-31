@@ -1,5 +1,7 @@
 """What the exchange page shows. Reads only; amounts are in rupees and times in seconds."""
-from sqlalchemy import func, select
+from dataclasses import dataclass
+
+from sqlalchemy import select
 
 from ..broker import charges
 from .book import BUY, SELL
@@ -12,10 +14,51 @@ MINUTE = 60 * SECOND
 DAY = 24 * 60 * MINUTE
 
 
+@dataclass(slots=True)
+class Candle:
+    open: int
+    high: int
+    low: int
+    close: int
+    volume: int
+
+
+class History:
+    """The past day's trades as one candle per minute. Each look only reads trades made since the
+    last one, so it stays quick however many there are."""
+
+    def __init__(self, stock_id: int):
+        self.stock_id = stock_id
+        self.minutes: dict[int, Candle] = {}  # oldest first
+        self.last = None  # sequence of the newest trade included
+        self.before = START_PRICE  # the last price before the oldest candle
+
+    def catch_up(self, db, now: int) -> None:
+        trades = select(Trade.sequence, Trade.price, Trade.quantity, Trade.executed_at).where(
+            Trade.stock_id == self.stock_id).order_by(Trade.sequence)
+        if self.last is None:
+            older = db.execute(select(Trade.sequence, Trade.price).where(
+                Trade.stock_id == self.stock_id, Trade.executed_at < now - DAY)
+                .order_by(Trade.executed_at.desc(), Trade.sequence.desc()).limit(1)).first()
+            self.last, self.before = older or (0, START_PRICE)
+        for sequence, price, quantity, at in db.execute(trades.where(Trade.sequence > self.last)):
+            minute = at - at % MINUTE
+            if candle := self.minutes.get(minute):
+                candle.high, candle.low = max(candle.high, price), min(candle.low, price)
+                candle.close = price
+                candle.volume += quantity
+            else:
+                self.minutes[minute] = Candle(price, price, price, price, quantity)
+            self.last = sequence
+        while self.minutes and (oldest := next(iter(self.minutes))) < now - DAY:
+            self.before = self.minutes.pop(oldest).close
+
+
 class ExchangeView:
     def __init__(self, exchange: Exchange, stock_id: int):
         self.exchange, self.stock_id = exchange, stock_id
         self.cached = (None, None)
+        self.history = History(stock_id)
 
     def everything(self, portfolio_id: int) -> dict:
         with self.exchange.lock:  # so the book, trades and balances are from the same moment
@@ -32,19 +75,15 @@ class ExchangeView:
             stock = db.get(Stock, self.stock_id)
             latest = db.scalars(select(Trade).where(Trade.stock_id == self.stock_id)
                                 .order_by(Trade.sequence.desc()).limit(20)).all()
-            recent = Trade.stock_id == self.stock_id, Trade.executed_at >= now - DAY
-            high, low, volume, first = db.execute(select(
-                func.max(Trade.price), func.min(Trade.price), func.sum(Trade.quantity), func.min(Trade.sequence)).where(*recent)).one()
-            # The price a day ago is the last one before today's first trade.
-            before = db.scalar(select(Trade.price).where(
-                Trade.stock_id == self.stock_id, Trade.sequence == first - 1)) if first else None
+            self.history.catch_up(db, now)
+        candles, base = self.history.minutes.values(), self.history.before
         price = latest[0].price if latest else START_PRICE
-        base = before or (START_PRICE if first else price)
         view = {
             "symbol": stock.symbol, "name": stock.name, "open": stock.status == "OPEN",
             "tick": stock.tick_size / 100, "price": price / 100,
             "change": (price - base) / 100, "change_pct": round((price - base) * 100 / base, 2),
-            "high": high / 100 if high else None, "low": low / 100 if low else None, "volume": int(volume or 0),
+            "high": max(c.high for c in candles) / 100 if candles else None,
+            "low": min(c.low for c in candles) / 100 if candles else None, "volume": sum(c.volume for c in candles),
             "buyers": self._levels(BUY), "sellers": self._levels(SELL),
             "trades": [{"id": t.sequence, "price": t.price / 100, "quantity": t.quantity, "side": t.taker_side,
                         "time": t.executed_at // SECOND} for t in latest],
@@ -83,21 +122,14 @@ class ExchangeView:
                 "avg_price": round(o.value / o.filled / 100, 2) if o.filled else None,
                 "charges": o.fees / 100, "status": o.status, "reason": o.reason, "created_at": o.created_at // SECOND}
 
-    def candles(self) -> list[dict]:
-        """One candle for each minute of the past day that had trades."""
-        minute = (Trade.executed_at - Trade.executed_at % MINUTE).label("minute")
-        with self.exchange.sessions() as db:
-            rows = db.execute(select(
-                minute, func.max(Trade.price), func.min(Trade.price), func.sum(Trade.quantity),
-                func.min(Trade.sequence), func.max(Trade.sequence))
-                .where(Trade.stock_id == self.stock_id, Trade.executed_at >= self.exchange.clock() - DAY)
-                .group_by(minute).order_by(minute)).all()
-            ends = {n for row in rows for n in row[4:]}
-            prices = {sequence: price for start in range(0, len(ends), 1000) for sequence, price in db.execute(
-                select(Trade.sequence, Trade.price).where(
-                    Trade.stock_id == self.stock_id, Trade.sequence.in_(sorted(ends)[start:start + 1000])))}
-        return [{"time": at // SECOND, "open": prices[first] / 100, "high": high / 100, "low": low / 100,
-                 "close": prices[last] / 100, "volume": int(volume)} for at, high, low, volume, first, last in rows]
+    def candles(self, minutes: int) -> list[dict]:
+        """One candle for each recent minute that had trades."""
+        now = self.exchange.clock()
+        with self.exchange.lock, self.exchange.sessions() as db:
+            self.history.catch_up(db, now)
+            return [{"time": at // SECOND, "open": c.open / 100, "high": c.high / 100, "low": c.low / 100,
+                     "close": c.close / 100, "volume": c.volume}
+                    for at, c in self.history.minutes.items() if at > now - minutes * MINUTE]
 
     def preview(self, portfolio_id: int, side: str, quantity: int, limit: int | None) -> dict:
         """What an order would cost. For a market order it is an estimate from the book right now,

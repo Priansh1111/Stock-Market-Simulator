@@ -2,14 +2,14 @@
 import { PriceChart, describe } from "./chart.js";
 import { $, api, arrow, esc, inr, num, segmented, setHTML, signed, toast, tone, when } from "./ui.js";
 
-const state = { active: false, market: null, account: null, side: "BUY", type: "MARKET", bars: [] };
+const state = { active: false, market: null, account: null, side: "BUY", type: "MARKET", bars: [], range: "1H" };
 const clock = (ts) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit",
   second: "2-digit" }).format(ts * 1000);
 const shares = (n) => `${num(n, 0)} ${n === 1 ? "share" : "shares"}`;
 
 const chart = new PriceChart($("x-chart"), (b) => {
   if (!b) return ($("x-readout").textContent = "");
-  const d = describe(b, "LIVE");
+  const d = describe(b, state.range);
   $("x-readout").textContent = `${d.when}  ·  Open ${d.open}  ·  High ${d.high}  ·  Low ${d.low}  ·  Close ${d.close}  ·  Volume ${d.volume}`;
 });
 export const redrawExchange = () => chart.draw();
@@ -42,19 +42,27 @@ function renderMarket() {
     : '<p class="empty">No trades yet. Place an order to make the first one.</p>');
 }
 
+/** Trades can arrive every second, so the chart follows them at a slower pace. */
+let chartTimer = null;
+function chartSoon() {
+  chartTimer ??= setTimeout(loadChart, state.range === "1H" ? 3000 : 15000);
+}
+
 let chartRequest = 0;
 async function loadChart() {
-  const id = ++chartRequest;
-  let empty = "No trades in the past 24 hours.";
+  clearTimeout(chartTimer);
+  chartTimer = null;
+  const id = ++chartRequest, hour = state.range === "1H";
+  let empty = `No trades in the past ${hour ? "hour" : "24 hours"}.`;
   try {
-    const bars = await api("/exchange/candles");
+    const bars = await api(`/exchange/candles?minutes=${hour ? 60 : 1440}`);
     if (id !== chartRequest) return;
     state.bars = bars;
   } catch (e) { if (id !== chartRequest) return; empty = e.message; }
   $("x-chart-empty").textContent = empty;
   $("x-chart-empty").hidden = state.bars.length > 0;
-  chart.set(state.bars, "LIVE", "candles");
-  if (state.bars.length) $("x-chart").setAttribute("aria-label", `Price chart for the past 24 hours. From ${num(state.bars[0].open)} to `
+  chart.set(state.bars, state.range, "candles");
+  if (state.bars.length) $("x-chart").setAttribute("aria-label", `Price chart for the past ${hour ? "hour" : "24 hours"}. From ${num(state.bars[0].open)} to `
     + `${num(state.bars.at(-1).close)}. Use the left and right arrow keys to read candles.`);
 }
 
@@ -100,7 +108,7 @@ function show(data) {
   }
   Object.assign(state, data);
   renderMarket(); renderAccount(); renderTicket();
-  if (newTrade) loadChart();
+  if (newTrade) state.bars.length ? chartSoon() : loadChart();
   ticketChanged(false);
 }
 
@@ -179,6 +187,7 @@ $("x-max").onclick = () => {
   ticketChanged();
 };
 $("x-qty").oninput = $("x-limit").oninput = () => ticketChanged();
+segmented("x-ranges", state.range, (v) => { state.range = v; loadChart(); });
 segmented("x-side", state.side, (v) => { state.side = v; ticketChanged(); });
 segmented("x-types", state.type, (v) => {
   state.type = v;
@@ -214,12 +223,14 @@ function connect() {
 export function openExchange() {
   if (state.active) return;
   state.active = true;
-  if (!state.bars.length) loadChart();
+  loadChart();
   connect();
 }
 export function closeExchange() {
   state.active = false;
   clearTimeout(retryTimer);
+  clearTimeout(chartTimer);
+  chartTimer = null;
   const ws = socket;
   socket = null;
   ws?.close();

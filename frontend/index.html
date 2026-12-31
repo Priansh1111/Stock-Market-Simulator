@@ -114,7 +114,7 @@
 
   <section class="view" id="view-exchange" aria-labelledby="x-name">
     <div class="x-side">
-      <div class="card"><h2>Order book</h2><div id="x-book"></div><small>The best offers waiting right now. The bot's offers are included.</small></div>
+      <div class="card"><h2>Order book</h2><div id="x-book"></div><small>The best offers waiting right now, from people and bots.</small></div>
     </div>
 
     <article class="card detail">
@@ -122,7 +122,8 @@
         <div><h1 id="x-name">Exchange</h1><p class="muted" id="x-meta">Connecting…</p></div>
         <div class="price"><b id="x-price">–</b><span id="x-change"></span></div>
       </div>
-      <p>A made-up company, traded only here. Its price is set by the orders you, other users and a trading bot place.</p>
+      <p>A made-up company, traded only here. Its price is set by the orders you, other users and trading bots place.</p>
+      <div class="tools"><div class="seg" id="x-ranges" role="group" aria-label="Time range"><button data-v="1H">1 hour</button><button data-v="24H">24 hours</button></div></div>
       <p class="readout" id="x-readout"></p>
       <div id="x-plot"><canvas id="x-chart" tabindex="0" role="img" aria-label="Price chart"></canvas><p class="empty" id="x-chart-empty">Loading trades…</p></div>
       <dl class="stats" id="x-stats"></dl>
@@ -130,8 +131,14 @@
       <details><summary>How the exchange works</summary>
         <p>Every trade here needs someone on the other side. The <b>order book</b> lists the people waiting to buy and to sell. The best price trades first, and at the same price whoever came first goes first.</p>
         <p>A <b>market order</b> takes the best offers straight away, so a big one can move the price. A <b>limit order</b> waits in the book until someone agrees to your price.</p>
-        <p>So there is always someone to trade with, a simple bot offers to buy just below the current price and sell just above it. The gap between the two is called the <b>spread</b>. The bot raises its prices as people buy from it and lowers them as people sell.</p>
-        <p>The chart has one candle for each minute with trades, over the past 24 hours. Minutes without trades are left out.</p>
+        <p>Bots keep the market busy, and they trade by the same rules as you:</p>
+        <ul>
+          <li><b>The market maker</b> always offers to buy just below the current price and sell just above it. The gap is called the <b>spread</b>. It raises its prices as people buy from it and lowers them as people sell.</li>
+          <li><b>Three random traders</b> buy and sell with no plan. Their moods last a few minutes, which makes the price drift.</li>
+          <li><b>Two trend followers</b> buy when the price has been rising and sell when it has been falling, which can push it further.</li>
+        </ul>
+        <p>No real company or news is behind these moves, so a pattern you spot here won't help you predict real shares.</p>
+        <p>The chart shows one candle for each minute, or for a few minutes when space is tight. Minutes without trades are left out.</p>
       </details>
     </article>
 

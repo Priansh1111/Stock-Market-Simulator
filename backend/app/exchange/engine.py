@@ -17,7 +17,7 @@ from sqlalchemy import func, insert, select
 from ..broker import charges, rupees
 from ..config import DEFAULT_CASH_PAISE
 from .book import BUY, SELL, Level, Order, OrderBook
-from .tables import Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
+from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
 
 # Far above any real order, and low enough that price x quantity always fits in 64 bits.
 MAX_PRICE = 10**9  # paise, Rs 1 crore
@@ -259,7 +259,7 @@ class Exchange:
         if stock.id not in self.books:
             last = db.scalar(select(func.max(ExchangeOrder.sequence)).where(ExchangeOrder.stock_id == stock.id))
             waiting = db.scalars(select(ExchangeOrder).where(
-                ExchangeOrder.stock_id == stock.id, ExchangeOrder.status == "OPEN"))
+                ExchangeOrder.stock_id == stock.id, IS_OPEN))
             self.books[stock.id] = OrderBook(stock.tick_size, last or 0, [
                 Order(o.sequence, o.portfolio_id, o.side, o.limit_price, o.quantity - o.filled) for o in waiting])
         return self.books[stock.id]

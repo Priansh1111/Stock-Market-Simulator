@@ -57,8 +57,8 @@ nav a[aria-current] { color: var(--bar-ink); border-color: var(--bar-up); font-w
 
 main { max-width: 1560px; margin: 0 auto; padding: 16px 20px; }
 .view { display: none; }
-body[data-view="portfolio"] #view-portfolio, body[data-view="orders"] #view-orders, body[data-view="learn"] #view-learn, body[data-view="exchange"] #view-exchange, body[data-view="league"] #view-league, body[data-view="strategy"] #view-strategy, body[data-view="lesson"] #view-lesson, body[data-view="account"] #view-account, body[data-view="auth"] #view-auth, body[data-view="loading"] #view-loading { display: grid; gap: 16px; }
-body:not([data-user]) :is(nav, .strip, .cash, .level, #account-link) { display: none; }
+body[data-view="portfolio"] #view-portfolio, body[data-view="orders"] #view-orders, body[data-view="learn"] #view-learn, body[data-view="exchange"] #view-exchange, body[data-view="league"] #view-league, body[data-view="strategy"] #view-strategy, body[data-view="coach"] #view-coach, body[data-view="lesson"] #view-lesson, body[data-view="account"] #view-account, body[data-view="auth"] #view-auth, body[data-view="loading"] #view-loading { display: grid; gap: 16px; }
+body:not([data-user]) :is(nav, .strip, .cash, .level, #coach-link, #account-link) { display: none; }
 /* The strip, the cash and the footer's note on prices are about Practice mode. */
 body:is([data-view="exchange"], [data-view="league"], [data-view="strategy"]) :is(.strip, .cash, #f-practice), body:not([data-view="exchange"], [data-view="league"], [data-view="strategy"]) #f-exchange { display: none; }
 body:is([data-view="exchange"], [data-view="league"], [data-view="strategy"]) .level { margin-right: 4px; }
@@ -164,6 +164,21 @@ details ul { max-width: 70ch; padding-left: 20px; } details li + li { margin-top
 .tick input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 input:disabled { opacity: .5; }
 
+#view-coach { width: 100%; max-width: 760px; margin: 0 auto; }
+#view-coach > .card { display: grid; gap: 16px; }
+#co-talk { display: grid; gap: 24px; } #co-talk:empty { display: none; }
+.co-turn { display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; min-width: 0; overflow-wrap: anywhere; }
+.co-a { display: grid; gap: 10px; font-size: 16px; line-height: 1.6; max-width: 68ch; }
+.co-turn h3 { font-size: 14px; margin: 0 0 4px; }
+.co-facts { background: var(--raised); border-radius: 6px; padding: 12px 16px; } .co-facts ul { padding-left: 20px; }
+.co-from { font-size: 14px; } .co-from .more { padding: 10px 0; }
+#co-about:empty, #co-ideas:empty { display: none; }
+.co-ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+#co-ideas { display: flex; flex-wrap: wrap; gap: 8px; }
+#co-ideas button { min-height: 44px; padding: 8px 14px; background: var(--raised); border: 0; border-radius: 6px; text-align: left; }
+#co-ideas button:hover { outline: 1px solid var(--control); }
+.acts { display: flex; gap: 8px; justify-content: flex-end; }
+
 form { display: grid; gap: 14px; }
 .ticket { display: grid; gap: 14px; }
 .field { display: grid; gap: 6px; } .field label, .field > span { font-weight: 600; font-size: 14px; }
@@ -267,7 +282,7 @@ dialog h2 { font-size: 20px; }
   body:not([data-stock]) #view-markets :is(.detail, .ticket), body[data-stock] .list { display: none; }
   .ticket { grid-column: 1; }
   .level { display: none; } .level + .cash, .level[hidden] + .cash { margin-left: auto; }
-  body:is([data-view="exchange"], [data-view="league"], [data-view="strategy"]) #account-link { margin-left: auto; }
+  body:is([data-view="exchange"], [data-view="league"], [data-view="strategy"]) #coach-link { margin-left: auto; }
   .learn-top, .learn-main { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   #daily { grid-area: auto; }
   .reading { padding: 20px 16px; }
@@ -292,6 +307,7 @@ dialog h2 { font-size: 20px; }
   .stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
   .stack td { border: 0; padding: 0; text-align: left; }
   .stack td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 13px; }
-  .stack td:first-child { grid-column: 1 / -1; }
+  .stack td:first-child, .stack td:has(.acts) { grid-column: 1 / -1; }
+  .acts { justify-content: flex-start; }
   #toasts { bottom: calc(72px + env(safe-area-inset-bottom)); }
 }

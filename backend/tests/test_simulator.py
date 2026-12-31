@@ -34,6 +34,8 @@ PASSWORD = "mango river 42 lamp"
 
 
 class Sim:
+    ai = None
+
     def __init__(self):
         self.now = at(25, 9, 15)
         self.market = Market(clock=lambda: self.now)
@@ -42,7 +44,7 @@ class Sim:
         self.broker = Broker(sessions, self.market)
         self.real_now = 1_800_000_000.0
         self.auth = Auth(sessions, secret="s" * 40, now=lambda: self.real_now)
-        self.app = create_app(sessions, self.market, background=False, auth=self.auth)
+        self.app = create_app(sessions, self.market, background=False, auth=self.auth, ai=self.ai)
         self.http = self.client("asha@example.com")
 
     def client(self, email=None):

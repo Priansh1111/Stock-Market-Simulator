@@ -1,4 +1,5 @@
 import { PriceChart, dayOf, describe, group } from "./chart.js";
+import "./coach.js";
 import { closeExchange, openExchange, redrawExchange } from "./exchange.js";
 import { closeLeague, openLeague } from "./league.js";
 import { closeStrategy, openStrategy } from "./strategy.js";
@@ -258,7 +259,8 @@ function renderOrders() {
       <td data-l="Price">${o.fill_price === null ? "–" : num(o.fill_price)}</td><td data-l="Charges">${o.charges === null ? "–" : inr(o.charges)}</td>
       <td data-l="Profit/loss">${o.realized_pnl === null ? "–" : `<span class="${tone(o.realized_pnl)}">${signed(o.realized_pnl)}</span>`}</td>
       <td data-l="Status">${STATUS[o.status]}${o.reason ? `<small>${esc(o.reason)}</small>` : ""}</td>
-      <td>${o.status === "OPEN" ? `<button class="outline" data-cancel="${o.id}" data-key="c${o.id}" aria-label="Cancel ${o.symbol} order">Cancel</button>` : ""}</td></tr>`).join("")
+      <td><div class="acts">${o.status === "OPEN" ? `<button class="outline" data-cancel="${o.id}" data-key="c${o.id}" aria-label="Cancel ${o.symbol} order">Cancel</button>` : ""}
+        <button class="outline" data-explain="practice_order" data-id="${o.id}" data-key="e${o.id}" aria-label="Explain ${o.symbol} order">Explain</button></div></td></tr>`).join("")
   }</tbody></table>` : `<p class="empty">${state.orders ? "No orders yet. Orders you place will show up here." : "Loading orders…"}</p>`);
 }
 $("orders").addEventListener("click", async (e) => {
@@ -437,7 +439,7 @@ async function openLesson(id) {
 function route(initial) {
   const [, view, symbol] = location.hash.split("/");
   const lesson = view === "learn" && /^[a-z]+$/.test(symbol ?? "") ? symbol : null;
-  const page = lesson ? "lesson" : ["exchange", "league", "strategy", "portfolio", "orders", "learn", "account"].includes(view) ? view : "markets";
+  const page = lesson ? "lesson" : ["exchange", "league", "strategy", "portfolio", "orders", "learn", "coach", "account"].includes(view) ? view : "markets";
   state.lesson = lesson;
   document.body.dataset.view = page;
   const stock = view === "stock" && /^[A-Z0-9]+$/.test(symbol ?? "") ? symbol : null;

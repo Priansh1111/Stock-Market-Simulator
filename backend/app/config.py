@@ -6,6 +6,7 @@ IST = ZoneInfo("Asia/Kolkata")
 DB_PATH = Path(__file__).resolve().parent.parent / "simulator.db"
 
 CONTENT_PATH = Path(__file__).resolve().parent.parent / "content" / "learn.json"
+GUIDES_PATH = CONTENT_PATH.with_name("guides.md")
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 SECRET_PATH = Path(__file__).resolve().parent.parent / "jwt_secret.key"
@@ -14,6 +15,10 @@ SESSION_DAYS = 7
 HTTPS = os.environ.get("SIMULATOR_HTTPS") == "1"
 HOSTS = os.environ.get("SIMULATOR_HOSTS", "127.0.0.1,localhost").split(",")
 SHOW_DOCS = os.environ.get("SIMULATOR_DOCS") == "1"
+
+# The AI Coach runs on Ollama. The first model writes the answers, the second finds the right passages.
+OLLAMA_URL = os.environ.get("SIMULATOR_OLLAMA", "http://127.0.0.1:11434")
+COACH_MODEL, SEARCH_MODEL = "qwen3:4b", "nomic-embed-text"
 
 # The market is replayed this many days late. A multiple of 7 keeps weekdays aligned.
 LAG_DAYS = 35

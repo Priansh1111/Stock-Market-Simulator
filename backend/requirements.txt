@@ -6,6 +6,6 @@ tzdata
 PyJWT==2.15.1
 argon2-cffi==25.1.0
 email-validator==2.4.0
-# tests
 httpx==0.29.0
+# tests
 pytest==9.2.0

@@ -1,4 +1,5 @@
 // The Strategy screen: write trading rules, try them on past prices, then let them trade.
+import { explain } from "./coach.js";
 import { $, api, arrow, esc, inr, num, setHTML, signed, toast, tone, when } from "./ui.js";
 
 const state = { active: false, data: null };
@@ -17,7 +18,6 @@ const LIMITS = { // field: [lowest, highest, whole numbers only, what to say]
 };
 const plural = (n, thing) => `${num(n, 0)} ${thing}${n === 1 ? "" : "s"}`;
 const money = (n) => `<span class="${tone(n)}">${arrow(n)}${signed(n)}</span>`;
-const percent = (n) => `${Number(n)}%`;
 
 // --- the form -------------------------------------------------------------
 function showSignal(side) {
@@ -90,15 +90,7 @@ function showError(text, field) {
   if (field) { $(field).setAttribute("aria-invalid", "true"); $(field).focus(); }
 }
 
-// --- what the rules say, in words -----------------------------------------
-const WORDS = { FALLS: "falls", RISES: "rises", BELOW: "is below", ABOVE: "is above" };
-const trigger = (s) => `the price ${WORDS[s.when]} ${s.price == null ? `${percent(s.percent)} in ${plural(s.minutes, "minute")}` : inr(Number(s.price))}`;
-function inWords(r) {
-  const exits = [r.take_profit != null && `they are up ${percent(r.take_profit)}`, r.stop_loss != null && `they are down ${percent(r.stop_loss)}`, r.sell && trigger(r.sell)].filter(Boolean);
-  return `Buys ${plural(r.quantity, "share")} when ${trigger(r.buy)}, at most once ${r.wait === 1 ? "a minute" : `every ${plural(r.wait, "minute")}`}, and holds up to ${num(r.most, 0)}. `
-    + `Sells them all when ${exits.join(", or when ")}.`;
-}
-
+// --- results --------------------------------------------------------------
 function facts(r) {
   return `<dl class="stats st-stats">${[["Profit or loss", money(r.total)], ["Charges paid", inr(r.charges)], ["Buys and sells", `${num(r.buys, 0)} and ${num(r.sells, 0)}`],
     ["Shares still held", num(r.shares, 0)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
@@ -112,11 +104,11 @@ function render() {
   const d = state.data;
   $("st-state").textContent = d.running ? `Running since ${when(d.started_at)}` : "Not running";
   $("st-state").className = d.running ? "st-on" : "muted";
-  setHTML($("st-doing"), d.running ? `<p>${esc(inWords(d.rules))}</p><h3>Right now</h3><ul>${d.doing.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`
+  setHTML($("st-doing"), d.running ? `<p>${esc(d.words)}</p><h3>Right now</h3><ul>${d.doing.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`
     : `<p>${d.season_ended ? "Your strategy stopped when the season ended. Start it again to trade in this one."
       : d.rules ? "Your strategy is stopped. Any shares it bought are still in your exchange account."
       : "Set your rules below, test them, then start. It will trade with your own exchange account."}</p>`);
-  setHTML($("st-result"), d.result ? `<h3>This season</h3>${facts(d.result)}` : "");
+  setHTML($("st-result"), d.result ? `<h3>This season</h3>${facts(d.result)}<div class="acts"><button class="outline" data-explain="strategy" data-key="st-explain">Explain this</button></div>` : "");
   setHTML($("st-orders"), d.orders.length ? table(d.orders.map((o) => row(o.side, o.filled || o.quantity, o.created_at, o.why,
     o.avg_price === null ? "–" : num(o.avg_price), o.filled === o.quantity ? "" : o.filled ? `<small>of ${num(o.quantity, 0)} wanted</small>` : "<small>Didn't trade</small>"))) : "");
   $("st-stop").hidden = !d.running;
@@ -178,9 +170,10 @@ $("st-form").addEventListener("submit", async (e) => {
     const t = await api("/strategy/test", { method: "POST", body: rules });
     if (id !== trial) return;
     setHTML($("st-test-result"), `<p>${when(t.from)} to ${when(t.to)}, ${plural(t.minutes, "minute")} with trades. The price itself went from ${inr(t.first_price)} to ${inr(t.last_price)}, ${t.price_pct < 0 ? "down" : "up"} ${num(Math.abs(t.price_pct))}%.</p>
-      ${facts(t.result)}
+      ${facts(t.result)}<div class="acts"><button class="outline" id="st-explain-test">Explain this</button></div>
       ${t.orders.length ? table(t.orders.map((o) => row(o.side, o.quantity, o.time, o.why, num(o.price), o.profit === null ? "" : money(o.profit))))
         : '<p class="empty">These rules wouldn\'t have placed any orders. Try a smaller move or a longer time.</p>'}`);
+    $("st-explain-test").onclick = () => explain({ kind: "test", rules });
     $("st-test-card").hidden = false;
     $("st-test-h").focus();
   } catch (err) { if (id === trial) showError(err.message); }

@@ -72,6 +72,8 @@ class Tally:
     charges: int = 0
     buys: int = 0
     sells: int = 0
+    bought: int = 0  # shares, over all its orders
+    sold: int = 0
     bought_at: int | None = None
 
     def add(self, side: str, quantity: int, value: int, fees: int, at: int) -> None:
@@ -84,12 +86,14 @@ class Tally:
             self.shares += quantity
             self.cost += value + fees
             self.buys += 1
+            self.bought += quantity
         else:
             cost = self.cost * quantity // self.shares
             self.shares -= quantity
             self.cost -= cost
             self.realized += value - fees - cost
             self.sells += 1
+            self.sold += quantity
 
     def keep(self, owned: int) -> None:
         """Forget shares its owner has sold by hand."""
@@ -147,12 +151,25 @@ def count(n: int, thing: str) -> str:
     return f"{n} {thing}{'' if n == 1 else 's'}"
 
 
+def in_words(rules: Rules) -> str:
+    def trigger(s: Signal) -> str:
+        if s.when in ("BELOW", "ABOVE"):
+            return f"the price is {s.when.lower()} {rupees(int(s.price * 100))}"
+        return f"the price {s.when.lower()} {s.percent.normalize():f}% in {count(s.minutes, 'minute')}"
+
+    exits = [f"they are {word} {percent.normalize():f}%" for word, percent in (("up", rules.take_profit), ("down", rules.stop_loss)) if percent]
+    exits += [trigger(rules.sell)] if rules.sell else []
+    often = "a minute" if rules.wait == 1 else f"every {count(rules.wait, 'minute')}"
+    return f"Buys {count(rules.quantity, 'share')} when {trigger(rules.buy)}, at most once {often}, and holds up to {rules.most}. " \
+           f"Sells them all when {', or when '.join(exits)}."
+
+
 def try_out(rules: Rules, prices: Prices) -> dict:
     """What the rules would have done with fresh cash over these prices, looking once a minute."""
     if len(prices.ends) < ENOUGH:
         raise ExchangeError(f"There {'is' if len(prices.ends) == 1 else 'are'} only {count(len(prices.ends), 'minute')} of "
                             f"trading to test on so far. Try again when there are {ENOUGH}.", 409)
-    tally, cash, orders = Tally(), DEFAULT_CASH_PAISE, []
+    tally, cash, orders, won = Tally(), DEFAULT_CASH_PAISE, [], 0
     for now, price in zip(prices.ends, prices.closes):
         move = decide(rules, tally, price, prices, now)
         if not move:
@@ -168,12 +185,13 @@ def try_out(rules: Rules, prices: Prices) -> dict:
         cash += -value - fees if side == BUY else value - fees
         before = tally.realized
         tally.add(side, quantity, value, fees, now)
+        won += tally.realized > before
         orders.append({"time": now // SECOND, "side": side, "quantity": quantity, "price": paid / 100, "why": why,
                        "profit": (tally.realized - before) / 100 if side == SELL else None})
     first, last = prices.closes[0], prices.closes[-1]
     return {"from": prices.ends[0] // SECOND - 60, "to": prices.ends[-1] // SECOND, "minutes": len(prices.ends),
             "first_price": first / 100, "last_price": last / 100, "price_pct": change(first, last),
-            "result": result(tally, last), "orders": orders[::-1][:SHOWN]}
+            "result": result(tally, last), "won": won, "orders": orders[::-1][:SHOWN]}
 
 
 def result(tally: Tally, price: int) -> dict:
@@ -260,7 +278,9 @@ class Strategies:
                 tally.keep(position.quantity if position else 0)
             price = prices.at(now + MINUTE)
             return {
-                "rules": strategy.rules if strategy else None, "running": run is not None,
+                "rules": strategy.rules if strategy else None, "words": in_words(Rules(**strategy.rules)) if strategy else None,
+                # False once the owner has sold some of its shares by hand.
+                "whole": bool(tally) and tally.bought - tally.sold == tally.shares, "running": run is not None,
                 "started_at": strategy.started_at // SECOND if run else None,
                 "season_ended": bool(strategy and strategy.portfolio_id and not run),
                 "doing": self._doing(run, price, prices, now) if run else [],

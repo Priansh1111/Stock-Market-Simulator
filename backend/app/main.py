@@ -18,6 +18,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import feed
 from .auth import Auth, AuthError
 from .broker import Broker, BrokerError
+from .coach import facts
+from .coach.coach import Coach
+from .coach.ollama import CoachUnavailable, Ollama
 from .config import (DB_PATH, FRONTEND_DIR, HOSTS, HTTPS, INSTRUMENTS, IST, LAG_DAYS, REFRESH_SECONDS,
                      SESSION_DAYS, SHOW_DOCS)
 from .db import make_sessions
@@ -114,6 +117,36 @@ class LeagueNameIn(BaseModel):
     name: str = Field(max_length=100)
 
 
+class About(BaseModel):
+    """What the user wants explained. The server looks it up itself, so nobody can pass off made-up facts."""
+    kind: Literal["practice_order", "exchange_order", "strategy", "test"]
+    id: int | None = Field(None, ge=1, le=2**62)
+    rules: Rules | None = None
+
+    @model_validator(mode="after")
+    def check(self):
+        if (self.id is not None, self.rules is not None) != (self.kind.endswith("order"), self.kind == "test"):
+            raise ValueError("orders need an id, tests need rules, and a strategy needs neither")
+        return self
+
+
+class Exchanged(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str = Field(max_length=3000)
+
+
+class CoachIn(BaseModel):
+    question: str | None = Field(None, min_length=2, max_length=500, pattern=r"\w")
+    about: About | None = None
+    previous: Exchanged | None = None
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.question is None and self.about is None:
+            raise ValueError("Ask a question or choose something to explain")
+        return self
+
+
 def same_origin(headers) -> bool:
     """Browsers always say which site sent a write or opened a socket."""
     origin = headers.get("origin")
@@ -121,7 +154,7 @@ def same_origin(headers) -> bool:
 
 
 def create_app(sessions=None, market: Market | None = None, background: bool = True,
-               auth: Auth | None = None) -> FastAPI:
+               auth: Auth | None = None, ai=None) -> FastAPI:
     sessions = sessions or make_sessions(f"sqlite:///{DB_PATH.as_posix()}")
     market = market or Market()
     broker = Broker(sessions, market)
@@ -133,6 +166,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     view = ExchangeView(exchange, stock_id)
     league = League(exchange, view)
     strategies = Strategies(exchange, view)
+    coach = Coach(ai or Ollama())
 
     def logged_in(request: Request) -> tuple[dict, str]:
         found = auth.identify(request.cookies.get(COOKIE))
@@ -215,6 +249,10 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     @app.exception_handler(BrokerError)
     async def refused(_: Request, e: BrokerError | ExchangeError):
         return JSONResponse({"detail": str(e)}, status_code=e.status)
+
+    @app.exception_handler(CoachUnavailable)
+    async def coach_unavailable(_: Request, e: CoachUnavailable):
+        return JSONResponse({"detail": str(e)}, status_code=503)
 
     @app.exception_handler(AuthError)
     async def auth_error(_: Request, e: AuthError):
@@ -399,6 +437,28 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     def strategy_stop(trader: Trader):
         strategies.stop(trader)
         return strategies.status(trader)
+
+    def look_up(about: About, login: Login) -> facts.Facts:
+        user = login[0]["id"]
+        if about.kind == "practice_order":
+            return facts.practice_order(broker, user, about.id)
+        if about.kind == "exchange_order":
+            return facts.exchange_order(exchange, view, portfolio_id(login), about.id)
+        return facts.strategy(strategies, portfolio_id(login)) if about.kind == "strategy" else facts.trial(strategies, about.rules)
+
+    @private.post("/coach/facts")
+    def coach_facts(body: About, login: Login):
+        """The figures alone, which are ready at once."""
+        found = look_up(body, login)
+        return {"title": found.title, "facts": found.facts}
+
+    @private.post("/coach")
+    def ask_coach(body: CoachIn, login: Login):
+        found = look_up(body.about, login) if body.about else None
+        auth.limiter.hit(f"coach:{login[0]['id']}", 20, 600)
+        previous = (body.previous.question, body.previous.answer) if body.previous else None
+        answer = coach.reply(login[0]["id"], body.question, found, previous)
+        return answer | {"title": found.title if found else None, "facts": found.facts if found else []}
 
     @private.get("/progress")
     def get_progress(user: User):

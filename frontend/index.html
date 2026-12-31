@@ -20,6 +20,7 @@
   <symbol id="i-medal" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21l5-3 5 3-1.5-7"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16v12H10l-6 5zM8 9h8M8 12h5"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
@@ -35,6 +36,7 @@
   </nav>
   <a class="level" id="level" href="#/learn" hidden></a>
   <div class="cash"><small>Available cash</small><b id="cash">–</b></div>
+  <a class="icon" id="coach-link" href="#/coach" data-nav="coach" aria-label="Ask the Coach"><svg><use href="#i-chat"/></svg></a>
   <a class="icon" id="account-link" href="#/account" data-nav="account" aria-label="Your account"><svg><use href="#i-user"/></svg></a>
   <button class="icon" id="theme" aria-label="Switch between light and dark"><svg><use href="#i-theme"/></svg></button>
 </header>
@@ -263,7 +265,7 @@
   </section>
 
   <section class="view" id="view-learn" aria-labelledby="l-h">
-    <div class="head"><h1 id="l-h">Learn</h1></div>
+    <div class="head"><h1 id="l-h">Learn</h1><a class="more" href="#/coach">Ask the Coach</a></div>
     <div class="learn-top">
       <div class="card" id="l-level"></div>
       <div class="card" id="l-streak"></div>
@@ -274,6 +276,21 @@
       <div class="card"><h2>Missions</h2><div id="missions"></div></div>
     </div>
     <div class="card"><h2>Badges</h2><div id="badges"></div></div>
+  </section>
+
+  <section class="view" id="view-coach" aria-labelledby="co-h">
+    <div class="card">
+      <div class="head"><h1 id="co-h">Ask the Coach</h1><button class="link" id="co-clear" hidden>Start again</button></div>
+      <p class="muted">An AI that explains shares and how this app works, using the app's own notes. It won't tell you what to buy or sell. It can get things wrong, so check the note under each answer.</p>
+      <div id="co-talk" role="log" aria-label="Conversation"></div>
+      <form id="co-form" novalidate>
+        <p id="co-about"></p>
+        <div class="field"><label for="co-question">Your question</label>
+          <div class="co-ask"><input id="co-question" maxlength="500" autocomplete="off"><button class="submit" id="co-send">Ask</button></div></div>
+        <p class="error" id="co-error" role="alert"></p>
+        <div id="co-ideas"></div>
+      </form>
+    </div>
   </section>
 
   <section class="view" id="view-lesson" aria-labelledby="lesson-h">

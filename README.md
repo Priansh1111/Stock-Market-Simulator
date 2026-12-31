@@ -20,6 +20,16 @@ login existed.
 
 To browse the API at `/docs`, run `$env:SIMULATOR_DOCS = "1"` in the same window first.
 
+The AI Coach is optional and free. Install [Ollama](https://ollama.com), then download its two models (about 2.8 GB):
+
+```powershell
+ollama pull qwen3:4b
+```
+
+```powershell
+ollama pull nomic-embed-text
+```
+
 Tests: `.venv\Scripts\python.exe -m pytest`
 
 ## How it works
@@ -37,6 +47,8 @@ Tests: `.venv\Scripts\python.exe -m pytest`
   matched between users and six trading bots.
   Monthly seasons give everyone a fresh start and a leaderboard. Users can also write trading rules, test them on
   past prices and let them trade. See [docs/exchange-tables.md](docs/exchange-tables.md).
+- **AI Coach:** answers questions from the app's own notes and explains orders and strategies, using a model that runs on
+  this computer. It gives no trading tips, and the app checks each answer. See [docs/ai-coach.md](docs/ai-coach.md).
 - **Money** is stored as whole paise.
 
 | File | Purpose |
@@ -46,6 +58,7 @@ Tests: `.venv\Scripts\python.exe -m pytest`
 | `backend/app/market.py` | Replay clock, quotes, candles |
 | `backend/app/broker.py` | Orders, cash, holdings, profit/loss |
 | `backend/app/exchange/` | The exchange: tables, order book, matching, bots, league, strategies |
+| `backend/app/coach/` | The AI Coach: notes, search, figures, checks |
 | `backend/app/progress.py` | Missions, lessons, badges, XP, streak |
 | `backend/app/auth.py` | Accounts, passwords, JWT sessions, guess limits |
 | `backend/app/main.py` | HTTP API, the `/ws/quotes` and `/ws/exchange` live streams, and serving the pages |
@@ -53,6 +66,7 @@ Tests: `.venv\Scripts\python.exe -m pytest`
 | `frontend/exchange.js` | Exchange screen |
 | `frontend/league.js` | League screen |
 | `frontend/strategy.js` | Strategy screen |
+| `frontend/coach.js` | Coach screen |
 | `frontend/ui.js` | Helpers shared by the screens |
 | `frontend/chart.js` | Price chart |
 | `frontend/styles.css` | Layout, light and dark themes |
@@ -76,6 +90,7 @@ Settings for putting it online, as environment variables:
 |---|---|
 | `SIMULATOR_HTTPS=1` | Send the login cookie only over HTTPS. Required on the internet |
 | `SIMULATOR_HOSTS` | Comma-separated domain names the app answers to |
+| `SIMULATOR_OLLAMA` | Address of Ollama, if it isn't on this computer |
 | `SIMULATOR_JWT_SECRET` | Signing key, at least 32 characters, instead of the key file |
 
 ## Known limits
@@ -87,6 +102,7 @@ Settings for putting it online, as environment variables:
   personal use. A public launch needs licensed data and a check of SEBI's current rules.
 - Because prices are 35 days old, a user can look up what happened next.
 - Run a single server process; order matching and the exchange rely on it.
+- The AI Coach can be wrong, and it writes one answer at a time.
 
 ## Roadmap
 
@@ -98,4 +114,4 @@ Settings for putting it online, as environment variables:
 6. Trading bots (done: a market maker, random traders, trend followers)
 7. League (done: monthly seasons, leaderboard)
 8. Strategy sandbox (done: rules from a form, tests on past prices, live trading)
-9. AI tutor with RAG
+9. AI Coach (done: answers from the app's notes, explains orders and strategies)

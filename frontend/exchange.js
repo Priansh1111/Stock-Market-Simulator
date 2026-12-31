@@ -80,7 +80,8 @@ function renderAccount() {
       <td data-l="Filled">${num(o.filled, 0)} of ${num(o.quantity, 0)}</td><td data-l="Type">${o.type === "LIMIT" ? `Limit ${num(o.limit_price)}` : "Market"}</td>
       <td data-l="Average price">${o.avg_price === null ? "–" : num(o.avg_price)}</td><td data-l="Charges">${o.filled ? inr(o.charges) : "–"}</td>
       <td data-l="Status">${o.status === "OPEN" && o.filled ? "Partly filled" : STATUS[o.status]}${o.reason ? `<small>${esc(o.reason)}</small>` : ""}</td>
-      <td>${o.status === "OPEN" ? `<button class="outline" data-cancel="${o.id}" data-key="x${o.id}" aria-label="Cancel order to ${o.side === "BUY" ? "buy" : "sell"} ${shares(o.quantity)}">Cancel</button>` : ""}</td></tr>`).join("")
+      <td><div class="acts">${o.status === "OPEN" ? `<button class="outline" data-cancel="${o.id}" data-key="x${o.id}" aria-label="Cancel order to ${o.side === "BUY" ? "buy" : "sell"} ${shares(o.quantity)}">Cancel</button>` : ""}
+        <button class="outline" data-explain="exchange_order" data-id="${o.id}" data-key="xe${o.id}" aria-label="Explain order to ${o.side === "BUY" ? "buy" : "sell"} ${shares(o.quantity)}">Explain</button></div></td></tr>`).join("")
   }</tbody></table>` : '<p class="empty">No orders yet. Orders you place on the exchange will show up here.</p>');
 }
 

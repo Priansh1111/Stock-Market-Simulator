@@ -113,6 +113,6 @@ def test_definitions_are_valid_postgresql():
     dialect = postgresql.dialect()
     tables = [t for t in Base.metadata.sorted_tables if t.name.startswith("ex_")]
     sql = "\n".join(str(CreateTable(t).compile(dialect=dialect)) for t in tables)
-    assert len(tables) == 9 and "id BIGSERIAL" in sql and "cash BIGINT" in sql
+    assert len(tables) == 11 and "order_id BIGINT" in sql and "id BIGSERIAL" in sql and "cash BIGINT" in sql
     book = next(i for t in tables for i in t.indexes if i.name == "ex_orders_book")
     assert "WHERE status = 'OPEN'" in str(CreateIndex(book).compile(dialect=dialect))

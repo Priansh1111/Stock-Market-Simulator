@@ -35,7 +35,8 @@ Tests: `.venv\Scripts\python.exe -m pytest`
   mission, lesson and badge counts once, and nothing rewards profit or the number of trades.
 - **Exchange:** a separate market for one made-up company, Demo Industries. Its price comes only from orders
   matched between users and six trading bots.
-  Monthly seasons give everyone a fresh start and a leaderboard. See [docs/exchange-tables.md](docs/exchange-tables.md).
+  Monthly seasons give everyone a fresh start and a leaderboard. Users can also write trading rules, test them on
+  past prices and let them trade. See [docs/exchange-tables.md](docs/exchange-tables.md).
 - **Money** is stored as whole paise.
 
 | File | Purpose |
@@ -44,13 +45,14 @@ Tests: `.venv\Scripts\python.exe -m pytest`
 | `backend/app/feed.py` | Downloads and caches prices |
 | `backend/app/market.py` | Replay clock, quotes, candles |
 | `backend/app/broker.py` | Orders, cash, holdings, profit/loss |
-| `backend/app/exchange/` | The exchange: tables, order book, matching, bots, league |
+| `backend/app/exchange/` | The exchange: tables, order book, matching, bots, league, strategies |
 | `backend/app/progress.py` | Missions, lessons, badges, XP, streak |
 | `backend/app/auth.py` | Accounts, passwords, JWT sessions, guess limits |
 | `backend/app/main.py` | HTTP API, the `/ws/quotes` and `/ws/exchange` live streams, and serving the pages |
 | `frontend/app.js` | Practice screens, order form, live updates |
 | `frontend/exchange.js` | Exchange screen |
 | `frontend/league.js` | League screen |
+| `frontend/strategy.js` | Strategy screen |
 | `frontend/ui.js` | Helpers shared by the screens |
 | `frontend/chart.js` | Price chart |
 | `frontend/styles.css` | Layout, light and dark themes |
@@ -95,5 +97,5 @@ Settings for putting it online, as environment variables:
 5. Exchange (done: order book, market and limit orders, live feed)
 6. Trading bots (done: a market maker, random traders, trend followers)
 7. League (done: monthly seasons, leaderboard)
-8. Strategy sandbox
+8. Strategy sandbox (done: rules from a form, tests on past prices, live trading)
 9. AI tutor with RAG

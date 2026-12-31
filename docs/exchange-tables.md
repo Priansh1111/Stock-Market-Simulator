@@ -2,7 +2,7 @@
 
 Status: **in the app**, on the Exchange tab. The tables are in `backend/app/exchange/tables.py`, the order book
 in `book.py`, `engine.py` connects the two, `bots.py` has the trading bots,
-`views.py` what the page shows and `league.py` the leaderboard.
+`views.py` what the page shows, `league.py` the leaderboard and `strategies.py` the trading rules users write.
 The tables start with `ex_` so they sit beside the Practice mode tables.
 
 ## Decisions
@@ -22,6 +22,8 @@ erDiagram
     ex_traders ||--o| ex_bots : "if a bot"
     ex_traders ||--o| ex_players : "if in the league"
     ex_traders ||--o{ ex_portfolios : "one per season"
+    ex_traders ||--o| ex_strategies : "own trading rules"
+    ex_orders ||--o| ex_strategy_orders : "if a strategy placed it"
     ex_seasons ||--o{ ex_portfolios : ""
     ex_portfolios ||--o{ ex_positions : "holds"
     ex_portfolios ||--o{ ex_orders : "places"
@@ -40,6 +42,8 @@ erDiagram
 | `ex_orders` | An order | side, type, limit price, quantity, filled, value, fees, status, reason, sequence |
 | `ex_seasons` | One season | start, end, whether it is over |
 | `ex_players` | A user who joined the leaderboard | the name others see |
+| `ex_strategies` | A user's trading rules | the rules, the portfolio they trade (none while stopped) |
+| `ex_strategy_orders` | An order a strategy placed | why it was placed |
 | `ex_trades` | A match between two orders | price, quantity, both orders, fees |
 
 ## Why it is built this way
@@ -114,6 +118,26 @@ The bots add about 11 to 14 MB to the database for each full day the app runs.
 - **Bots don't get a place**, and neither does anyone who hasn't traded in the season.
 
 `upgrade.py` puts the portfolios of an older database into season 1 when the app starts.
+
+## Users' strategies
+
+A user can write trading rules on the Strategy page, try them on past prices and let them trade.
+
+- **Rules are data, never code.** They come from a form with fixed choices, so users can't run anything on the
+  server.
+- **One function decides, `decide()`**, both when testing on past prices and when trading, so the two can't
+  follow different rules.
+- **A strategy trades its owner's own portfolio**, with the usual charges, so its results count in the league. It
+  keeps count of the shares it bought and only sells those. If the owner sells some by hand, the count drops.
+- **It gets a turn about once a second**, after the bots. The order of the strategies is shuffled each time, so
+  nobody is always first.
+- **It doesn't place orders that can't trade**, such as when cash is short. After an order that traded nothing, or
+  an error, it rests for a minute.
+- **The reason for each order** is saved together with the order.
+- **It stops when the season ends**, because it is tied to one season's portfolio. The rules are remembered.
+
+A test uses up to a day of this season's prices, one per minute. It starts with Rs 1,00,000, adds the usual
+charges and assumes the market maker's normal offers, so it is an estimate.
 
 ## The live feed
 

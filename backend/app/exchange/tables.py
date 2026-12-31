@@ -155,6 +155,23 @@ class ExchangeOrder(Base):
     )
 
 
+class Strategy(Base):
+    """A user's own trading rules. See strategies.py."""
+    __tablename__ = "ex_strategies"
+    trader_id: Mapped[int] = mapped_column(ForeignKey("ex_traders.id"), primary_key=True)
+    rules: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # The portfolio it trades, or none while it is stopped. When the season ends, it stops with it.
+    portfolio_id: Mapped[int | None] = mapped_column(ForeignKey("ex_portfolios.id"))
+    started_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class StrategyOrder(Base):
+    """Marks an order that a user's strategy placed, and why."""
+    __tablename__ = "ex_strategy_orders"
+    order_id: Mapped[int] = mapped_column(ForeignKey("ex_orders.id"), primary_key=True, autoincrement=False)
+    why: Mapped[str]
+
+
 # Spelled out rather than sent as a parameter, because databases only use the two indexes above
 # when they can see that the query is about open orders.
 IS_OPEN = text("ex_orders.status = 'OPEN'")

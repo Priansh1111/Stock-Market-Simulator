@@ -123,7 +123,7 @@
         <div class="price"><b id="x-price">–</b><span id="x-change"></span></div>
       </div>
       <p>A made-up company, traded only here. Its price is set by the orders you, other users and trading bots place.</p>
-      <p><span id="x-season"></span> <a class="more" href="#/league">See the league</a></p>
+      <p><span id="x-season"></span> <a class="more" href="#/league">See the league</a> <a class="more" href="#/strategy">Build a strategy</a></p>
       <div class="tools"><div class="seg" id="x-ranges" role="group" aria-label="Time range"><button data-v="1H">1 hour</button><button data-v="24H">24 hours</button></div></div>
       <p class="readout" id="x-readout"></p>
       <div id="x-plot"><canvas id="x-chart" tabindex="0" role="img" aria-label="Price chart"></canvas><p class="empty" id="x-chart-empty">Loading trades…</p></div>
@@ -174,6 +174,81 @@
 
     <div class="card" id="x-account"></div>
     <div class="card x-orders"><h2>Your exchange orders</h2><div id="x-orders"></div></div>
+  </section>
+
+  <section class="view" id="view-strategy" aria-labelledby="st-h">
+    <a class="back-link" href="#/exchange">← Back to the Exchange</a>
+    <div class="card" id="st-now">
+      <div class="head st-head"><h1 id="st-h">Your strategy</h1><b id="st-state" class="muted">Loading…</b></div>
+      <p class="error" id="st-load-error" role="alert"></p>
+      <div id="st-doing"></div>
+      <div id="st-result"></div>
+      <div id="st-orders"></div>
+      <div class="actions"><button class="outline" id="st-stop" hidden>Stop strategy</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Rules</h2>
+      <p class="muted">A strategy is a set of rules that trades for you. Start from an example, or write your own.</p>
+      <div class="presets" id="st-examples"><button type="button" data-v="dip">Buy the dip</button><button type="button" data-v="trend">Follow the trend</button></div>
+      <form id="st-form" novalidate>
+        <fieldset><legend>Buy when</legend>
+          <div class="signal">
+            <div class="field"><label for="st-buy-when">The price</label><select id="st-buy-when">
+              <option value="FALLS">falls by</option><option value="RISES">rises by</option><option value="BELOW">is below</option><option value="ABOVE">is above</option></select></div>
+            <div class="pair" id="st-buy-move">
+              <div class="field"><label for="st-buy-percent">Percent</label><input id="st-buy-percent" type="number" inputmode="decimal" min="0.1" max="50" step="0.1" value="1"></div>
+              <div class="field"><label for="st-buy-minutes">Within (minutes)</label><input id="st-buy-minutes" type="number" inputmode="numeric" min="1" max="120" step="1" value="10"></div>
+            </div>
+            <div class="field" id="st-buy-level" hidden><label for="st-buy-price">Price (₹)</label><input id="st-buy-price" type="number" inputmode="decimal" min="0.05" step="0.05" value="99"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Sell everything it bought when any of these is true</legend>
+          <div class="reason"><label class="tick"><input type="checkbox" id="st-profit-on"> Its shares are up by this percent (take the profit)</label>
+            <input id="st-profit" type="number" inputmode="decimal" min="0.1" max="50" step="0.1" value="1" aria-label="Percent up"></div>
+          <div class="reason"><label class="tick"><input type="checkbox" id="st-loss-on"> Its shares are down by this percent (stop the loss)</label>
+            <input id="st-loss" type="number" inputmode="decimal" min="0.1" max="50" step="0.1" value="2" aria-label="Percent down"></div>
+          <label class="tick"><input type="checkbox" id="st-sell-on"> The price makes another move</label>
+          <div class="signal" id="st-sell-fields" hidden>
+            <div class="field"><label for="st-sell-when">The price</label><select id="st-sell-when">
+              <option value="FALLS">falls by</option><option value="RISES">rises by</option><option value="BELOW">is below</option><option value="ABOVE">is above</option></select></div>
+            <div class="pair" id="st-sell-move">
+              <div class="field"><label for="st-sell-percent">Percent</label><input id="st-sell-percent" type="number" inputmode="decimal" min="0.1" max="50" step="0.1" value="0.5"></div>
+              <div class="field"><label for="st-sell-minutes">Within (minutes)</label><input id="st-sell-minutes" type="number" inputmode="numeric" min="1" max="120" step="1" value="10"></div>
+            </div>
+            <div class="field" id="st-sell-level" hidden><label for="st-sell-price">Price (₹)</label><input id="st-sell-price" type="number" inputmode="decimal" min="0.05" step="0.05" value="101"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Limits</legend>
+          <div class="limits">
+            <div class="field"><label for="st-quantity">Shares in each buy</label><input id="st-quantity" type="number" inputmode="numeric" min="1" max="10000" step="1"></div>
+            <div class="field"><label for="st-most">Most shares to hold</label><input id="st-most" type="number" inputmode="numeric" min="1" max="10000" step="1"></div>
+            <div class="field"><label for="st-wait">Minutes between buys</label><input id="st-wait" type="number" inputmode="numeric" min="1" max="1440" step="1"></div>
+          </div>
+        </fieldset>
+        <p class="error" id="st-error" role="alert"></p>
+        <div class="actions"><button class="outline" id="st-test">Test on past prices</button><button type="button" class="submit" id="st-start">Start strategy</button></div>
+      </form>
+    </div>
+
+    <div class="card" id="st-test-card" hidden>
+      <h2 id="st-test-h" tabindex="-1">What these rules would have done</h2>
+      <div id="st-test-result"></div>
+      <p class="muted">This is an estimate. It starts with ₹1,00,000, looks at the price once a minute, and assumes someone always takes the other side. A running strategy looks every second, so its results will differ. A good result on past prices doesn't mean the rules will make money later, and the more you adjust them to fit the past, the less this test tells you.</p>
+    </div>
+
+    <div class="card">
+      <details class="plain"><summary>How strategies work</summary>
+        <ul>
+          <li>It places market orders from <b>your own exchange account</b>, with the usual charges, so its results count in the league.</li>
+          <li>It only sells shares it bought itself. Shares you buy by hand are left alone.</li>
+          <li>Profit and loss are measured against what it paid, including the charges for buying.</li>
+          <li>It keeps trading after you close this page, for as long as the simulator is running.</li>
+          <li>It stops when the season ends. You can start it again in the new one.</li>
+        </ul>
+        <p>Many rules lose money simply because every trade has a cost. Trading less often is a real strategy too.</p>
+      </details>
+    </div>
   </section>
 
   <section class="view" id="view-portfolio" aria-labelledby="p-h">

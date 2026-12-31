@@ -24,6 +24,7 @@ from .db import make_sessions
 from .exchange.bots import load_bots, open_exchange
 from .exchange.engine import Exchange, ExchangeError
 from .exchange.league import League
+from .exchange.strategies import Rules, Strategies
 from .exchange.views import ExchangeView
 from .market import Market
 from .progress import Progress
@@ -131,6 +132,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     bots = load_bots(exchange)
     view = ExchangeView(exchange, stock_id)
     league = League(exchange, view)
+    strategies = Strategies(exchange, view)
 
     def logged_in(request: Request) -> tuple[dict, str]:
         found = auth.identify(request.cookies.get(COOKIE))
@@ -169,6 +171,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     def new_season():
         open_exchange(exchange)
         bots[:] = load_bots(exchange)
+        strategies.load()
 
     async def bot_loop():
         ready = True  # stays False until a new season is fully set up, however many tries it takes
@@ -185,6 +188,10 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
                     await asyncio.to_thread(bot.step)
                 except Exception:
                     log.exception("a trading bot failed")
+            try:
+                await asyncio.to_thread(strategies.step)
+            except Exception:
+                log.exception("running users' strategies failed")
             await asyncio.sleep(1)
 
     @asynccontextmanager
@@ -202,6 +209,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     app = FastAPI(title="Stock Market Simulator", version="0.1.0", lifespan=lifespan,
                   openapi_url="/openapi.json" if SHOW_DOCS else None)
     app.state.exchange, app.state.bots, app.state.league = exchange, bots, league
+    app.state.strategies, app.state.new_season = strategies, new_season
 
     @app.exception_handler(ExchangeError)
     @app.exception_handler(BrokerError)
@@ -373,6 +381,24 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     def league_leave(trader: Trader):
         league.leave(trader)
         return league.standings(trader)
+
+    @private.get("/strategy")
+    def strategy_now(trader: Trader):
+        return strategies.status(trader)
+
+    @private.post("/strategy/test")
+    def strategy_test(body: Rules):
+        return strategies.test(body)
+
+    @private.put("/strategy")
+    def strategy_start(body: Rules, trader: Trader):
+        strategies.start(trader, body)
+        return strategies.status(trader)
+
+    @private.delete("/strategy")
+    def strategy_stop(trader: Trader):
+        strategies.stop(trader)
+        return strategies.status(trader)
 
     @private.get("/progress")
     def get_progress(user: User):

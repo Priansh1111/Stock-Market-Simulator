@@ -1,4 +1,5 @@
 """What the exchange page shows. Reads only; amounts are in rupees and times in seconds."""
+from bisect import bisect_right
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -21,6 +22,18 @@ class Candle:
     low: int
     close: int
     volume: int
+
+
+@dataclass
+class Prices:
+    """The last price in each minute that had trades, oldest first."""
+    ends: list[int]  # when each minute was over
+    closes: list[int]
+    before: int  # the price before all of them
+
+    def at(self, time: int) -> int:
+        i = bisect_right(self.ends, time)
+        return self.closes[i - 1] if i else self.before
 
 
 class History:
@@ -68,6 +81,14 @@ class ExchangeView:
                               .order_by(Trade.id.desc()).limit(1)) if season.after_trade else 0
             self.history = History(self.stock_id, season.id, start or 0)
         return season
+
+    def prices(self) -> Prices:
+        """This season's prices over the past day, for the strategies."""
+        with self.exchange.lock, self.exchange.sessions() as db:
+            self._season(db)
+            self.history.catch_up(db, self.exchange.clock())
+            minutes = self.history.minutes
+            return Prices([at + MINUTE for at in minutes], [c.close for c in minutes.values()], self.history.before)
 
     def everything(self, portfolio_id: int) -> dict:
         with self.exchange.lock:  # so the book, trades and balances are from the same moment

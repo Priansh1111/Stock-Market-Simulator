@@ -18,7 +18,7 @@ from sqlalchemy import func, insert, select
 from ..broker import charges, rupees
 from ..config import DEFAULT_CASH_PAISE, IST
 from .book import BUY, SELL, Level, Order, OrderBook
-from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Season, Stock, Trade, Trader
+from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Season, Stock, StrategyOrder, Trade, Trader
 
 # Far above any real order, and low enough that price x quantity always fits in 64 bits.
 MAX_PRICE = 10**9  # paise, Rs 1 crore
@@ -216,10 +216,11 @@ class Exchange:
 
     # --- orders -----------------------------------------------------------
     def place(self, portfolio_id: int, stock_id: int, side: str, quantity: int,
-              limit_price: int | None = None, client_key: str | None = None) -> ExchangeOrder:
+              limit_price: int | None = None, client_key: str | None = None, why: str | None = None) -> ExchangeOrder:
         """Place a limit order, or a market order if there is no limit price.
 
-        Sending the same `client_key` again returns the first order instead of placing another."""
+        Sending the same `client_key` again returns the first order instead of placing another.
+        `why` marks it as the work of a user's strategy."""
         with self._saving() as db:
             stock = db.get(Stock, stock_id)
             if not stock:
@@ -293,6 +294,8 @@ class Exchange:
             if trades:  # buyers may be getting their first shares of this stock
                 db.add_all(h.position for h in (me, *holders.values()))
             db.flush()  # gives the order its id
+            if why:
+                db.add(StrategyOrder(order_id=order.id, why=why))
             if trades:
                 last = db.scalar(select(func.max(Trade.sequence)).where(Trade.stock_id == stock_id)) or 0
                 db.execute(insert(Trade), [

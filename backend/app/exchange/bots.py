@@ -9,8 +9,9 @@ import random
 from sqlalchemy import select
 
 from .book import BUY, SELL
-from .engine import Exchange, ExchangeError
+from .engine import Exchange, ExchangeError, season_end
 from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Stock, Trader
+from .upgrade import add_seasons
 
 log = logging.getLogger("simulator")
 
@@ -60,17 +61,25 @@ HOUSE_BOTS = {
 
 
 def open_exchange(exchange: Exchange) -> int:
-    """Create the stock and any missing bots. Returns the stock's id."""
+    """Get everything ready to trade: the stock, the current season, and every bot with a fresh
+    portfolio in it. Safe to repeat. Returns the stock's id."""
+    now = exchange.clock()
+    add_seasons(exchange.sessions.kw["bind"], now, season_end(now))
+    if exchange.season_over():
+        exchange.next_season()
     with exchange.sessions.begin() as db:
         stock_id = db.scalar(select(Stock.id).where(Stock.symbol == SYMBOL))
         have = {name: bot for name, bot in db.execute(select(Trader.name, Bot).join(Bot, Bot.trader_id == Trader.id))}
         for name in have.keys() & HOUSE_BOTS.keys():
             have[name].settings = HOUSE_BOTS[name][1]
+        playing = set(db.scalars(select(Portfolio.trader_id).where(Portfolio.final_value.is_(None))))
     stock_id = stock_id or exchange.add_stock(SYMBOL, NAME)
     for name, (strategy, settings) in HOUSE_BOTS.items():
+        shares = {stock_id: (BOT_SHARES, START_PRICE)}
         if name not in have:
-            exchange.add_trader(name, BOT_CASH, shares={stock_id: (BOT_SHARES, START_PRICE)},
-                                strategy=strategy, settings=settings)
+            exchange.add_trader(name, BOT_CASH, shares=shares, strategy=strategy, settings=settings)
+        elif have[name].trader_id not in playing:
+            exchange.open_portfolio(have[name].trader_id, BOT_CASH, shares)
     return stock_id
 
 
@@ -80,7 +89,7 @@ def load_bots(exchange: Exchange) -> list["TradingBot"]:
         stocks = {s.symbol: s for s in db.scalars(select(Stock))}
         bots = db.execute(select(Bot, Portfolio.id).join(Trader, Trader.id == Bot.trader_id)
                           .join(Portfolio, Portfolio.trader_id == Trader.id)
-                          .where(Bot.enabled).order_by(Bot.trader_id)).all()
+                          .where(Bot.enabled, Portfolio.final_value.is_(None)).order_by(Bot.trader_id)).all()
         return [kinds[bot.strategy](exchange, portfolio, stocks[bot.settings["stock"]], bot.settings)
                 for bot, portfolio in bots]
 

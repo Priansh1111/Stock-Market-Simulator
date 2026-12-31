@@ -1,7 +1,8 @@
-# Exchange tables (Layer 1 design)
+# The exchange
 
 Status: **in the app**, on the Exchange tab. The tables are in `backend/app/exchange/tables.py`, the order book
-in `book.py`, `engine.py` connects the two, `bots.py` has the trading bots and `views.py` what the page shows.
+in `book.py`, `engine.py` connects the two, `bots.py` has the trading bots,
+`views.py` what the page shows and `league.py` the leaderboard.
 The tables start with `ex_` so they sit beside the Practice mode tables.
 
 ## Decisions
@@ -10,7 +11,8 @@ The tables start with `ex_` so they sit beside the Practice mode tables.
 - **Opening hours:** always open.
 - **Shares:** bots start with all of them. Users start with cash only.
 - **Charges:** users pay the same charges as in Practice mode. Bots pay none.
-- **Starting cash:** Rs 1,00,000 for every user, separate from the Practice portfolio, and it can't be reset.
+- **Starting cash:** Rs 1,00,000 for every user, separate from the Practice portfolio. It can't be
+  reset, but every season starts afresh.
 
 ## Tables
 
@@ -18,7 +20,9 @@ The tables start with `ex_` so they sit beside the Practice mode tables.
 erDiagram
     users ||--o| ex_traders : "is"
     ex_traders ||--o| ex_bots : "if a bot"
-    ex_traders ||--o| ex_portfolios : "has"
+    ex_traders ||--o| ex_players : "if in the league"
+    ex_traders ||--o{ ex_portfolios : "one per season"
+    ex_seasons ||--o{ ex_portfolios : ""
     ex_portfolios ||--o{ ex_positions : "holds"
     ex_portfolios ||--o{ ex_orders : "places"
     ex_stocks ||--o{ ex_positions : ""
@@ -31,9 +35,11 @@ erDiagram
 | `ex_stocks` | A stock on the exchange | symbol, name, tick size, open or halted |
 | `ex_traders` | A user or a bot | kind, name, link to the user |
 | `ex_bots` | A bot's strategy | strategy, settings, on or off |
-| `ex_portfolios` | A trader's cash | starting cash, cash, reserved |
+| `ex_portfolios` | A trader's cash in one season | season, starting cash, cash, reserved, final value |
 | `ex_positions` | One stock held by one trader | quantity, reserved, cost, realised profit/loss |
 | `ex_orders` | An order | side, type, limit price, quantity, filled, value, fees, status, reason, sequence |
+| `ex_seasons` | One season | start, end, whether it is over |
+| `ex_players` | A user who joined the leaderboard | the name others see |
 | `ex_trades` | A match between two orders | price, quantity, both orders, fees |
 
 ## Why it is built this way
@@ -93,6 +99,22 @@ hour. Buying as much as Rs 1 lakh allows and selling it a minute later lost mone
 
 The bots add about 11 to 14 MB to the database for each full day the app runs.
 
+## Seasons and the league
+
+- **A season is a fresh market.** Users and bots each get a new portfolio, and the price starts at Rs 100 again.
+  Orders, trades and portfolios of past seasons are kept.
+- **Seasons end at midnight (Indian time) when a month ends**, but last at least a week. If the app isn't running
+  then, the season ends the next time it starts.
+- **Ending a season** cancels waiting orders, records everyone's `final_value` and starts the next season, all in
+  one database transaction. A portfolio with a `final_value` can't trade any more.
+- **Places** depend on cash plus shares at the latest price. Final standings use the average price of the last 5
+  minutes of trading, so one late order can't decide them.
+- **Joining is a choice.** Nobody is listed until they pick a league name, and leaving removes them from every
+  season's leaderboard. Only that name, the total and the gain are sent to other users.
+- **Bots don't get a place**, and neither does anyone who hasn't traded in the season.
+
+`upgrade.py` puts the portfolios of an older database into season 1 when the app starts.
+
 ## The live feed
 
 `/ws/exchange` sends the order book, latest trades and the user's own account whenever something changes, at
@@ -104,6 +126,6 @@ which reads only the trades made since it last looked.
 ## Later
 
 - Old bot orders and trades are never deleted. A server left running for months will need a way to archive them.
-- Seasons (Layer 3) add a season to `ex_portfolios`, giving a trader one portfolio per season.
+- Nothing stops one person from joining with several accounts, and league names aren't checked for rude words.
 - Moving to PostgreSQL: the older Practice tables store money in 32-bit columns there, which overflow above
   about Rs 2.1 crore. They need the 64-bit type used here before the move.

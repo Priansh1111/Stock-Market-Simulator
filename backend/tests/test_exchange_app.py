@@ -9,7 +9,7 @@ from app.exchange.bots import (BOT_SHARES, HOUSE_BOTS, NOISE, START_PRICE, TREND
                                TrendFollower, load_bots, open_exchange)
 from app.exchange.book import BUY, SELL
 from app.exchange.engine import Exchange, ExchangeError
-from app.exchange.tables import Bot, ExchangeOrder, Position, Stock, Trader
+from app.exchange.tables import Bot, ExchangeOrder, Portfolio, Position, Stock, Trader
 from app.exchange.views import ExchangeView
 from test_exchange_engine import World
 from test_simulator import Sim
@@ -41,7 +41,9 @@ class App(Sim):
     def audit(self):
         world = World.__new__(World)
         world.ex, world.sessions, world.stock = self.ex, self.ex.sessions, self.bot.stock_id
-        world.issued = {bot.portfolio_id: BOT_SHARES * START_PRICE for bot in self.bots}
+        with self.ex.sessions() as db:
+            bots = db.scalars(select(Portfolio.id).join(Trader).join(Bot, Bot.trader_id == Trader.id))
+            world.issued = {portfolio: BOT_SHARES * START_PRICE for portfolio in bots}
         world.audit()
 
     def order_count(self):

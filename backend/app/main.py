@@ -23,6 +23,7 @@ from .config import (DB_PATH, FRONTEND_DIR, HOSTS, HTTPS, INSTRUMENTS, IST, LAG_
 from .db import make_sessions
 from .exchange.bots import load_bots, open_exchange
 from .exchange.engine import Exchange, ExchangeError
+from .exchange.league import League
 from .exchange.views import ExchangeView
 from .market import Market
 from .progress import Progress
@@ -108,6 +109,10 @@ class LogoutIn(BaseModel):
     everywhere: bool = False
 
 
+class LeagueNameIn(BaseModel):
+    name: str = Field(max_length=100)
+
+
 def same_origin(headers) -> bool:
     """Browsers always say which site sent a write or opened a socket."""
     origin = headers.get("origin")
@@ -125,6 +130,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     stock_id = open_exchange(exchange)
     bots = load_bots(exchange)
     view = ExchangeView(exchange, stock_id)
+    league = League(exchange, view)
 
     def logged_in(request: Request) -> tuple[dict, str]:
         found = auth.identify(request.cookies.get(COOKIE))
@@ -160,8 +166,20 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
                 log.exception("order matching failed")
             await asyncio.sleep(1)
 
+    def new_season():
+        open_exchange(exchange)
+        bots[:] = load_bots(exchange)
+
     async def bot_loop():
+        ready = True  # stays False until a new season is fully set up, however many tries it takes
         while True:
+            try:
+                if not ready or await asyncio.to_thread(exchange.season_over):
+                    ready = False
+                    await asyncio.to_thread(new_season)
+                    ready = True
+            except Exception:
+                log.exception("starting a new season failed")
             for bot in bots:
                 try:
                     await asyncio.to_thread(bot.step)
@@ -183,7 +201,7 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
 
     app = FastAPI(title="Stock Market Simulator", version="0.1.0", lifespan=lifespan,
                   openapi_url="/openapi.json" if SHOW_DOCS else None)
-    app.state.exchange, app.state.bots = exchange, bots
+    app.state.exchange, app.state.bots, app.state.league = exchange, bots, league
 
     @app.exception_handler(ExchangeError)
     @app.exception_handler(BrokerError)
@@ -341,6 +359,20 @@ def create_app(sessions=None, market: Market | None = None, background: bool = T
     @private.delete("/exchange/orders/{order_id}")
     def exchange_cancel(order_id: int, trader: Trader):
         return view.order(exchange.cancel(trader, order_id))
+
+    @private.get("/league")
+    def league_now(trader: Trader, season: Annotated[int | None, Query(ge=1, le=1_000_000)] = None):
+        return league.standings(trader, season)
+
+    @private.put("/league/name")
+    def league_join(body: LeagueNameIn, trader: Trader):
+        league.join(trader, body.name)
+        return league.standings(trader)
+
+    @private.delete("/league/name")
+    def league_leave(trader: Trader):
+        league.leave(trader)
+        return league.standings(trader)
 
     @private.get("/progress")
     def get_progress(user: User):

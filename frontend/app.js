@@ -1,5 +1,6 @@
 import { PriceChart, dayOf, describe, group } from "./chart.js";
 import { closeExchange, openExchange, redrawExchange } from "./exchange.js";
+import { closeLeague, openLeague } from "./league.js";
 import { $, api, arrow, esc, inr, num, pct, segmented, setHTML, signed, toast, tone, when } from "./ui.js";
 
 const store = {
@@ -435,13 +436,13 @@ async function openLesson(id) {
 function route(initial) {
   const [, view, symbol] = location.hash.split("/");
   const lesson = view === "learn" && /^[a-z]+$/.test(symbol ?? "") ? symbol : null;
-  const page = lesson ? "lesson" : ["exchange", "portfolio", "orders", "learn", "account"].includes(view) ? view : "markets";
+  const page = lesson ? "lesson" : ["exchange", "league", "portfolio", "orders", "learn", "account"].includes(view) ? view : "markets";
   state.lesson = lesson;
   document.body.dataset.view = page;
   const stock = view === "stock" && /^[A-Z0-9]+$/.test(symbol ?? "") ? symbol : null;
   document.body.toggleAttribute("data-stock", Boolean(stock));
   document.querySelectorAll("[data-nav]").forEach((a) =>
-    a.dataset.nav === (lesson ? "learn" : page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    a.dataset.nav === (lesson ? "learn" : page === "league" ? "exchange" : page) ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   if (stock && stock !== state.symbol) {
     state.symbol = stock;
     $("limit").value = "";
@@ -450,6 +451,7 @@ function route(initial) {
   }
   if (lesson) openLesson(lesson);
   page === "exchange" ? openExchange() : closeExchange();
+  page === "league" ? openLeague() : closeLeague();
   if (page === "learn") loadProgress();
   if (page === "markets") { renderList(); renderQuote(); renderTicket(); loadChart(true); preview(); }
   if (initial !== true) {

@@ -123,6 +123,7 @@
         <div class="price"><b id="x-price">–</b><span id="x-change"></span></div>
       </div>
       <p>A made-up company, traded only here. Its price is set by the orders you, other users and trading bots place.</p>
+      <p><span id="x-season"></span> <a class="more" href="#/league">See the league</a></p>
       <div class="tools"><div class="seg" id="x-ranges" role="group" aria-label="Time range"><button data-v="1H">1 hour</button><button data-v="24H">24 hours</button></div></div>
       <p class="readout" id="x-readout"></p>
       <div id="x-plot"><canvas id="x-chart" tabindex="0" role="img" aria-label="Price chart"></canvas><p class="empty" id="x-chart-empty">Loading trades…</p></div>
@@ -138,6 +139,7 @@
           <li><b>Two trend followers</b> buy when the price has been rising and sell when it has been falling, which can push it further.</li>
         </ul>
         <p>No real company or news is behind these moves, so a pattern you spot here won't help you predict real shares.</p>
+        <p>Trading runs in <b>seasons</b> that end with a month. A new season starts everyone afresh: ₹1,00,000 in cash, no shares, and a price of ₹100. Orders still waiting are cancelled.</p>
         <p>The chart shows one candle for each minute, or for a few minutes when space is tight. Minutes without trades are left out.</p>
       </details>
     </article>
@@ -222,6 +224,34 @@
         <button class="submit" id="a-submit"></button>
       </form>
       <p><span id="a-switch-text"></span> <button type="button" class="link" id="a-switch"></button></p>
+    </div>
+  </section>
+
+  <section class="view" id="view-league" aria-labelledby="lg-h">
+    <a class="back-link" href="#/exchange">← Back to the Exchange</a>
+    <div class="card lg-top">
+      <div><h1 id="lg-h">League</h1><p class="muted" id="lg-when">Loading…</p></div>
+      <div class="field" id="lg-season-field" hidden><label for="lg-season">Season</label><select id="lg-season"></select></div>
+      <p class="error" id="lg-error" role="alert"></p>
+    </div>
+    <div class="card lg-you">
+      <h2>Your place</h2>
+      <div id="lg-me"></div>
+      <div class="actions" id="lg-named" hidden><button class="outline" id="lg-leave">Leave the league</button><button class="outline" id="lg-change">Change name</button></div>
+      <form id="lg-form" novalidate hidden>
+        <div class="field"><label for="lg-name">League name</label>
+          <input id="lg-name" type="text" maxlength="40" autocomplete="off" aria-describedby="lg-hint">
+          <small id="lg-hint">Everyone with an account sees this name and your season total. It doesn't have to be your real name.</small></div>
+        <p class="error" id="lg-name-error" role="alert"></p>
+        <div class="actions"><button type="button" class="outline" id="lg-cancel" hidden>Cancel</button><button class="submit" id="lg-submit">Join the league</button></div>
+      </form>
+    </div>
+    <div class="card"><h2>Leaderboard</h2><div id="lg-board"></div>
+      <details><summary>How the league works</summary>
+        <p>Everyone starts each season with ₹1,00,000 on the Exchange. Your place depends on what you have now: your cash plus your shares at the latest price. Bots don't get a place.</p>
+        <p>When a season ends, shares count at the average price of the last 5 minutes of trading, so one late order can't decide the result.</p>
+        <p>One season is short, and luck plays a big part. A high place doesn't prove a strategy works, and a low one doesn't prove it's bad.</p>
+      </details>
     </div>
   </section>
 

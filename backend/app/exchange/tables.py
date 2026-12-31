@@ -1,6 +1,6 @@
 """Tables for the exchange, where users and bots trade with each other.
 
-Not connected to the app yet. See docs/exchange-tables.md for the reasoning.
+See docs/exchange-tables.md for the reasoning.
 
 Prices and money are whole paise, times are microseconds since 1970, and anything that
 can grow large is 64-bit. The CHECK rules are a last line of defence: a bug in the
@@ -53,16 +53,46 @@ class Bot(Base):
     __table_args__ = (one_of("strategy", "MARKET_MAKER", "NOISE", "MOMENTUM"),)
 
 
+class Season(Base):
+    """A stretch of trading that everyone starts afresh. Its number is its id."""
+    __tablename__ = "ex_seasons"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    starts_at: Mapped[int] = mapped_column(BigInteger)
+    ends_at: Mapped[int] = mapped_column(BigInteger)  # planned
+    status: Mapped[str] = mapped_column(default="OPEN")
+    ended_at: Mapped[int | None] = mapped_column(BigInteger)
+    after_trade: Mapped[int] = mapped_column(BigInteger, default=0)  # id of the last trade before it
+    __table_args__ = (one_of("status", "OPEN", "ENDED"),
+                      CheckConstraint("ends_at > starts_at", name="season_length"),
+                      CheckConstraint("(status = 'OPEN') = (ended_at IS NULL)", name="ended_time"),
+                      Index("ex_seasons_one_open", "status", unique=True,
+                            sqlite_where=text("status = 'OPEN'"), postgresql_where=text("status = 'OPEN'")))
+
+
+class Player(Base):
+    """A user who chose to appear on the leaderboard, and the name shown there."""
+    __tablename__ = "ex_players"
+    trader_id: Mapped[int] = mapped_column(ForeignKey("ex_traders.id"), primary_key=True)
+    name: Mapped[str]
+    key: Mapped[str] = mapped_column(unique=True)  # the name without capitals, so "Asha" and "ASHA" clash
+    joined_at: Mapped[int] = mapped_column(BigInteger)
+
+
 class Portfolio(Base):
-    """A trader's cash. `reserved` is the part promised to open buy orders."""
+    """A trader's cash in one season. `reserved` is the part promised to open buy orders."""
     __tablename__ = "ex_portfolios"
     id: Mapped[int] = mapped_column(primary_key=True)
-    trader_id: Mapped[int] = mapped_column(ForeignKey("ex_traders.id"), unique=True)
+    trader_id: Mapped[int] = mapped_column(ForeignKey("ex_traders.id"))
+    season_id: Mapped[int] = mapped_column(ForeignKey("ex_seasons.id"))
     starting_cash: Mapped[int] = mapped_column(BigInteger)
     cash: Mapped[int] = mapped_column(BigInteger)
     reserved: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Cash plus shares when the season ended. Once set, the portfolio can't trade any more.
+    final_value: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[int] = mapped_column(BigInteger)
-    __table_args__ = (CheckConstraint("starting_cash >= 0", name="starting_cash_valid"),
+    __table_args__ = (UniqueConstraint("season_id", "trader_id"), Index("ex_portfolios_by_trader", "trader_id"),
+                      CheckConstraint("final_value IS NULL OR reserved = 0", name="ended_holds_nothing"),
+                      CheckConstraint("starting_cash >= 0", name="starting_cash_valid"),
                       CheckConstraint("reserved >= 0 AND reserved <= cash", name="cash_covers_orders"))
 
 

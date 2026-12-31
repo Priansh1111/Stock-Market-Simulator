@@ -5,6 +5,14 @@ export const num = (n, d = 2) => n.toLocaleString("en-IN", { minimumFractionDigi
 export const inr = (n) => (n < 0 ? "−₹" : "₹") + num(Math.abs(n));
 export const when = (ts) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric",
   month: "short", hour: "numeric", minute: "2-digit" }).format(ts * 1000);
+export const day = (ts) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric",
+  month: "long", year: "numeric" }).format(ts * 1000);
+/** How long until then, in the largest unit that fits. */
+export function timeLeft(ts) {
+  const minutes = Math.max(1, Math.round((ts * 1000 - Date.now()) / 60000));
+  const [n, unit] = minutes >= 2880 ? [Math.floor(minutes / 1440), "day"] : minutes >= 120 ? [Math.floor(minutes / 60), "hour"] : [minutes, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
 export const tone = (n) => (n > 0 ? "up" : n < 0 ? "down" : "");
 export const arrow = (n) => (n > 0 ? "▲ " : n < 0 ? "▼ " : "");
 export const signed = (n) => (n > 0 ? "+" : "") + inr(n);

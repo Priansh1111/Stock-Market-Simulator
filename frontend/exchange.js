@@ -1,6 +1,6 @@
 // The Exchange screen: a made-up stock that users and a bot trade with each other.
 import { PriceChart, describe } from "./chart.js";
-import { $, api, arrow, esc, inr, num, segmented, setHTML, signed, toast, tone, when } from "./ui.js";
+import { $, api, arrow, esc, inr, num, segmented, setHTML, signed, timeLeft, toast, tone, when } from "./ui.js";
 
 const state = { active: false, market: null, account: null, side: "BUY", type: "MARKET", bars: [], range: "1H" };
 const clock = (ts) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit",
@@ -19,6 +19,7 @@ function renderMarket() {
   const m = state.market;
   $("x-name").textContent = m.name;
   $("x-meta").textContent = m.open ? `${m.symbol} · Always open` : `${m.symbol} · Trading is paused`;
+  $("x-season").textContent = `Season ${m.season.number} ends in ${timeLeft(m.season.ends_at)}.`;
   $("x-price").textContent = num(m.price);
   $("x-change").textContent = `${arrow(m.change)}${num(Math.abs(m.change))} (${num(Math.abs(m.change_pct))}%) in 24 hours`;
   $("x-change").className = tone(m.change);
@@ -71,7 +72,7 @@ const STATUS = { OPEN: "Waiting", FILLED: "Filled", CANCELLED: "Cancelled" };
 function renderAccount() {
   const a = state.account;
   const pnl = (n) => `<span class="${tone(n)}">${arrow(n)}${signed(n)}</span>`;
-  setHTML($("x-account"), `<div><dt>Your exchange total</dt><dd class="big">${inr(a.total_value)}</dd>${pnl(a.total_pnl)} <small>since you started with ${inr(a.starting_cash)}</small></div>`
+  setHTML($("x-account"), `<div><dt>Your exchange total</dt><dd class="big">${inr(a.total_value)}</dd>${pnl(a.total_pnl)} <small>since you started the season with ${inr(a.starting_cash)}</small></div>`
     + [["Available cash", inr(a.available_cash)], ["Shares you own", num(a.shares, 0)], ["Average cost", a.avg_cost === null ? "–" : inr(a.avg_cost)], ["Unrealised profit/loss", pnl(a.unrealized_pnl)]]
       .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(""));
   setHTML($("x-orders"), a.orders.length ? `<table class="stack"><thead><tr><th>Order</th><th>Filled</th><th>Type</th><th>Average price</th><th>Charges</th><th>Status</th><th><span class="sr">Action</span></th></tr></thead><tbody>${
@@ -101,6 +102,7 @@ function renderTicket() {
 
 function show(data) {
   const before = new Map((state.account?.orders ?? []).map((o) => [o.id, o]));
+  const newSeason = state.market && data.market.season.number !== state.market.season.number;
   const newTrade = data.market.trades[0]?.id !== state.market?.trades[0]?.id;
   for (const o of data.account.orders) {
     const old = before.get(o.id);
@@ -108,7 +110,10 @@ function show(data) {
   }
   Object.assign(state, data);
   renderMarket(); renderAccount(); renderTicket();
-  if (newTrade) state.bars.length ? chartSoon() : loadChart();
+  if (newSeason) {
+    toast(`Season ${data.market.season.number} has started. Everyone begins again with ${inr(data.account.starting_cash)}.`);
+    loadChart();
+  } else if (newTrade) state.bars.length ? chartSoon() : loadChart();
   ticketChanged(false);
 }
 

@@ -7,7 +7,7 @@ from ..broker import charges
 from .book import BUY, SELL
 from .bots import START_PRICE
 from .engine import Exchange
-from .tables import ExchangeOrder, Portfolio, Position, Stock, Trade
+from .tables import ExchangeOrder, Portfolio, Position, Season, Stock, Trade
 
 SECOND = 1_000_000
 MINUTE = 60 * SECOND
@@ -24,11 +24,12 @@ class Candle:
 
 
 class History:
-    """The past day's trades as one candle per minute. Each look only reads trades made since the
+    """The season's trades in the past day, as one candle per minute. Each look only reads trades made since the
     last one, so it stays quick however many there are."""
 
-    def __init__(self, stock_id: int):
-        self.stock_id = stock_id
+    def __init__(self, stock_id: int, season_id: int | None = None, start: int = 0):
+        self.stock_id, self.season_id = stock_id, season_id
+        self.start = start  # sequence of the last trade before the season, which begins at START_PRICE
         self.minutes: dict[int, Candle] = {}  # oldest first
         self.last = None  # sequence of the newest trade included
         self.before = START_PRICE  # the last price before the oldest candle
@@ -40,7 +41,7 @@ class History:
             older = db.execute(select(Trade.sequence, Trade.price).where(
                 Trade.stock_id == self.stock_id, Trade.executed_at < now - DAY)
                 .order_by(Trade.executed_at.desc(), Trade.sequence.desc()).limit(1)).first()
-            self.last, self.before = older or (0, START_PRICE)
+            self.last, self.before = older if older and older.sequence > self.start else (self.start, START_PRICE)
         for sequence, price, quantity, at in db.execute(trades.where(Trade.sequence > self.last)):
             minute = at - at % MINUTE
             if candle := self.minutes.get(minute):
@@ -60,6 +61,14 @@ class ExchangeView:
         self.cached = (None, None)
         self.history = History(stock_id)
 
+    def _season(self, db) -> Season:
+        season = self.exchange.season(db)
+        if self.history.season_id != season.id:
+            start = db.scalar(select(Trade.sequence).where(Trade.stock_id == self.stock_id, Trade.id <= season.after_trade)
+                              .order_by(Trade.id.desc()).limit(1)) if season.after_trade else 0
+            self.history = History(self.stock_id, season.id, start or 0)
+        return season
+
     def everything(self, portfolio_id: int) -> dict:
         with self.exchange.lock:  # so the book, trades and balances are from the same moment
             market = self.market()
@@ -73,13 +82,15 @@ class ExchangeView:
             return self.cached[1]
         with self.exchange.sessions() as db:
             stock = db.get(Stock, self.stock_id)
-            latest = db.scalars(select(Trade).where(Trade.stock_id == self.stock_id)
+            season = self._season(db)
+            latest = db.scalars(select(Trade).where(Trade.stock_id == self.stock_id, Trade.sequence > self.history.start)
                                 .order_by(Trade.sequence.desc()).limit(20)).all()
             self.history.catch_up(db, now)
         candles, base = self.history.minutes.values(), self.history.before
         price = latest[0].price if latest else START_PRICE
         view = {
             "symbol": stock.symbol, "name": stock.name, "open": stock.status == "OPEN",
+            "season": {"number": season.id, "ends_at": season.ends_at // SECOND},
             "tick": stock.tick_size / 100, "price": price / 100,
             "change": (price - base) / 100, "change_pct": round((price - base) * 100 / base, 2),
             "high": max(c.high for c in candles) / 100 if candles else None,
@@ -126,6 +137,7 @@ class ExchangeView:
         """One candle for each recent minute that had trades."""
         now = self.exchange.clock()
         with self.exchange.lock, self.exchange.sessions() as db:
+            self._season(db)
             self.history.catch_up(db, now)
             return [{"time": at // SECOND, "open": c.open / 100, "high": c.high / 100, "low": c.low / 100,
                      "close": c.close / 100, "volume": c.volume}

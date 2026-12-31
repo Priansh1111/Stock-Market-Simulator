@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.db import Base, make_sessions
-from app.exchange.tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
+from app.exchange.tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Season, Stock, Trade, Trader
 
 ORDER = dict(portfolio_id=1, stock_id=1, sequence=1, side="BUY", type="LIMIT", limit_price=10000,
              quantity=10, filled=0, status="OPEN", client_key=None, created_at=1, closed_at=None)
@@ -21,7 +21,8 @@ def db():
         s.execute(insert(Trader), [dict(id=1, kind="USER", name="A", user_id=1, created_at=1),
                                    dict(id=2, kind="BOT", name="Maker", user_id=None, created_at=1)])
         s.execute(insert(Bot).values(trader_id=2, strategy="MARKET_MAKER", settings={"spread": 10}))
-        s.execute(insert(Portfolio), [dict(id=i, trader_id=i, starting_cash=10**12, cash=10**12, created_at=1) for i in (1, 2)])
+        s.execute(insert(Season).values(id=1, starts_at=1, ends_at=2))
+        s.execute(insert(Portfolio), [dict(id=i, trader_id=i, season_id=1, starting_cash=10**12, cash=10**12, created_at=1) for i in (1, 2)])
         s.execute(insert(Position).values(portfolio_id=2, stock_id=1, starting_quantity=1000, quantity=1000))
         s.commit()
         yield s
@@ -112,6 +113,6 @@ def test_definitions_are_valid_postgresql():
     dialect = postgresql.dialect()
     tables = [t for t in Base.metadata.sorted_tables if t.name.startswith("ex_")]
     sql = "\n".join(str(CreateTable(t).compile(dialect=dialect)) for t in tables)
-    assert len(tables) == 7 and "id BIGSERIAL" in sql and "cash BIGINT" in sql
+    assert len(tables) == 9 and "id BIGSERIAL" in sql and "cash BIGINT" in sql
     book = next(i for t in tables for i in t.indexes if i.name == "ex_orders_book")
     assert "WHERE status = 'OPEN'" in str(CreateIndex(book).compile(dialect=dialect))

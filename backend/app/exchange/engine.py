@@ -11,17 +11,28 @@ import time
 from collections.abc import Collection
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, insert, select
 
 from ..broker import charges, rupees
-from ..config import DEFAULT_CASH_PAISE
+from ..config import DEFAULT_CASH_PAISE, IST
 from .book import BUY, SELL, Level, Order, OrderBook
-from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Stock, Trade, Trader
+from .tables import IS_OPEN, Bot, ExchangeOrder, Portfolio, Position, Season, Stock, Trade, Trader
 
 # Far above any real order, and low enough that price x quantity always fits in 64 bits.
 MAX_PRICE = 10**9  # paise, Rs 1 crore
 MAX_QUANTITY = 10**9
+# Final standings use the average price of this last stretch, so one late order can't decide them.
+# Much longer, and they would differ too much from the leaderboard people saw just before the end.
+CLOSING_WINDOW = 5 * 60 * 1_000_000
+
+
+def season_end(now: int) -> int:
+    """The first midnight (Indian time) that starts a month and is at least a week away."""
+    day = datetime.fromtimestamp(now // 1_000_000, IST) + timedelta(days=7)
+    first = datetime(day.year + day.month // 12, day.month % 12 + 1, 1, tzinfo=IST)
+    return int(first.timestamp()) * 1_000_000
 
 
 class ExchangeError(Exception):
@@ -116,20 +127,84 @@ class Exchange:
             db.flush()
             if strategy:
                 db.add(Bot(trader_id=trader.id, strategy=strategy, settings=settings or {}))
-            portfolio = Portfolio(trader_id=trader.id, starting_cash=cash, cash=cash, created_at=now)
-            db.add(portfolio)
-            db.flush()
-            for stock_id, (quantity, price) in (shares or {}).items():
-                db.add(Position(portfolio_id=portfolio.id, stock_id=stock_id, starting_quantity=quantity,
-                                quantity=quantity, cost=quantity * price))
-            return portfolio.id
+            return self._open_portfolio(db, trader.id, cash, shares)
+
+    def open_portfolio(self, trader_id: int, cash: int, shares: dict[int, tuple[int, int]] | None = None) -> int:
+        """Bring an existing trader into the current season."""
+        with self.sessions.begin() as db:
+            return self._open_portfolio(db, trader_id, cash, shares)
+
+    def _open_portfolio(self, db, trader_id: int, cash: int, shares: dict[int, tuple[int, int]] | None) -> int:
+        portfolio = Portfolio(trader_id=trader_id, season_id=self.season(db).id, starting_cash=cash, cash=cash,
+                              created_at=self.clock())
+        db.add(portfolio)
+        db.flush()
+        for stock_id, (quantity, price) in (shares or {}).items():
+            db.add(Position(portfolio_id=portfolio.id, stock_id=stock_id, starting_quantity=quantity,
+                            quantity=quantity, cost=quantity * price))
+        return portfolio.id
 
     def portfolio_of(self, user_id: int, name: str) -> int:
-        """The user's portfolio on the exchange, opened with the same cash for everyone on first use."""
+        """The user's portfolio this season, opened with the same cash for everyone on first use."""
         with self.lock:
             with self.sessions() as db:
-                found = db.scalar(select(Portfolio.id).join(Trader).where(Trader.user_id == user_id))
-            return found or self.add_trader(name, DEFAULT_CASH_PAISE, user_id=user_id)
+                trader = db.scalar(select(Trader.id).where(Trader.user_id == user_id))
+                found = db.scalar(select(Portfolio.id).where(
+                    Portfolio.trader_id == trader, Portfolio.final_value.is_(None))) if trader else None
+            if found:
+                return found
+            if trader:
+                return self.open_portfolio(trader, DEFAULT_CASH_PAISE)
+            return self.add_trader(name, DEFAULT_CASH_PAISE, user_id=user_id)
+
+    # --- seasons ----------------------------------------------------------
+    def season(self, db) -> Season:
+        """The current season. The first one starts when it is first needed."""
+        return db.scalar(select(Season).where(Season.status == "OPEN")) or self._start_season(db)
+
+    def _start_season(self, db) -> Season:
+        now = self.clock()
+        season = Season(starts_at=now, ends_at=season_end(now), after_trade=db.scalar(select(func.max(Trade.id))) or 0)
+        db.add(season)
+        db.flush()
+        return season
+
+    def season_over(self) -> bool:
+        with self.lock, self.sessions.begin() as db:
+            return self.clock() >= self.season(db).ends_at
+
+    def next_season(self) -> None:
+        """End the current season: cancel what is still waiting, record what everyone has, and start
+        the next one. Nobody has a portfolio in it until one is opened."""
+        with self._saving() as db:
+            season, now = self.season(db), self.clock()
+            for order in db.scalars(select(ExchangeOrder).where(IS_OPEN)):
+                order.status, order.reason, order.closed_at = "CANCELLED", "The season ended", now
+            prices = {stock: self._closing_price(db, season, stock) for stock in db.scalars(select(Stock.id))}
+            worth = {}
+            for position in db.scalars(select(Position).join(Portfolio).where(Portfolio.season_id == season.id)):
+                position.reserved = 0
+                price = prices[position.stock_id]
+                worth[position.portfolio_id] = worth.get(position.portfolio_id, 0) + (
+                    position.cost if price is None else position.quantity * price)
+            for portfolio in db.scalars(select(Portfolio).where(Portfolio.season_id == season.id)):
+                portfolio.reserved = 0
+                portfolio.final_value = portfolio.cash + worth.get(portfolio.id, 0)
+            season.status, season.ended_at = "ENDED", now
+            db.flush()
+            self._start_season(db)
+            self.books.clear()
+
+    @staticmethod
+    def _closing_price(db, season: Season, stock_id: int) -> int | None:
+        """The average price per share just before trading stopped, or None if there were no trades."""
+        trades = Trade.stock_id == stock_id, Trade.id > season.after_trade
+        last = db.scalar(select(Trade.executed_at).where(*trades).order_by(Trade.id.desc()).limit(1))
+        if last is None:
+            return None
+        value, quantity = db.execute(select(func.sum(Trade.price * Trade.quantity), func.sum(Trade.quantity)).where(
+            *trades, Trade.executed_at > last - CLOSING_WINDOW)).one()
+        return round(int(value) / int(quantity))
 
     def depth(self, stock_id: int, side: str, levels: int) -> list[Level]:
         with self.lock, self.sessions() as db:
@@ -158,6 +233,8 @@ class Exchange:
                         (stock_id, side, quantity, limit_price):
                     raise ExchangeError("This request was already used for a different order", 409)
                 return earlier
+            if me.portfolio.final_value is not None:
+                raise ExchangeError("That season has ended. Try again in the new one.", 409)
             if stock.status != "OPEN":
                 raise ExchangeError(f"Trading in {stock.symbol} is paused", 409)
             book = self._book(db, stock)
